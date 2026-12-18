@@ -133,6 +133,92 @@ public class VetroParseTests
     [InlineData(@"{""ok"":false,""error"":""Not found""}", false)]
     [InlineData("oops", false)]
     public void ActionDone(string json, bool expected) => Assert.Equal(expected, VetroParse.ActionDone(json));
+
+    // Answers as Vetro 0.7.6 gave them on a UN50U8000F (2026-12-18), the debloat list cut to a few services.
+    internal const string PrivacyJson = "{\"hbbtv\":{\"dataService\":19,\"off\":true,\"appRunning\":false},\"doNotTrack\":0,\"acr\":{\"recognitionStatus\":0,\"reset\":0},\"adId\":{\"psidPresent\":true},\"tvPlusConsent\":false,\"agreementsAvailable\":false,\"agreements\":[],\"scope\":\"Read from the TV's settings.\"}";
+    internal const string DebloatJson = "{\"services\":[" +
+        "{\"package\":\"com.samsung.tv.coba.privacy_app\",\"app_id\":\"com.samsung.tv.coba.privacychoice\",\"disabled\":true,\"kind\":\"privacy\"}," +
+        "{\"package\":\"adplatform\",\"app_id\":\"adplatform.ADPlayer\",\"disabled\":true,\"kind\":\"ads\"}," +
+        "{\"package\":\"com.samsung.tv.ad-web-framework\",\"app_id\":\"com.samsung.tv.ad-web-framework\",\"disabled\":false,\"kind\":\"ads\"}," +
+        "{\"package\":\"com.samsung.tv.iacr\",\"app_id\":\"com.samsung.tv.iacr\",\"disabled\":true,\"kind\":\"ads\"}," +
+        "{\"package\":\"com.samsung.tv.canalysis-service\",\"app_id\":\"com.samsung.tv.canalysis-service\",\"disabled\":true,\"kind\":\"ads\"}," +
+        "{\"package\":\"com.samsung.tv.contents-recognition-dbmgr\",\"app_id\":\"com.samsung.tv.contents-recognition-dbmgr\",\"disabled\":false,\"kind\":\"ads\"}]}";
+
+    [Fact]
+    public void Monitor_SumsEachAppsCpu_AndReadsTheSampleInterval()
+    {
+        var s = VetroParse.Monitor(@"{""memory"":{""totalBytes"":1048576,""availableBytes"":524288},""intervalSeconds"":3.2,""processes"":[
+            {""pid"":1,""appId"":""yt"",""rssBytes"":1048576,""cpuPercent"":30.4},
+            {""pid"":2,""appId"":""yt"",""rssBytes"":1048576,""cpuPercent"":11.2},
+            {""pid"":3,""appId"":""nf"",""rssBytes"":1048576,""cpuPercent"":null},
+            {""pid"":4,""name"":""kworker"",""kernel"":true,""cpuPercent"":90}]}");
+        Assert.Equal(3.2, s.IntervalSeconds);
+        Assert.Equal(41.6, s.Apps.First(a => a.AppId == "yt").CpuPercent.Value, 3);
+        Assert.Null(s.Apps.First(a => a.AppId == "nf").CpuPercent);      // no earlier sample of it yet
+        Assert.Equal(2, s.Apps.Count);                                    // kernel threads stay out
+    }
+
+    [Fact]
+    public void Monitor_WithoutAnEarlierSample_HasNoCpuOrInterval()
+    {
+        var s = VetroParse.Monitor(MonitorJson);
+        Assert.Null(s.IntervalSeconds);
+        Assert.All(s.Apps, a => Assert.Null(a.CpuPercent));
+    }
+
+    [Fact]
+    public void TvPrivacy_ReadsHbbtvAdIdAndTvPlus()
+    {
+        var p = VetroParse.TvPrivacy(PrivacyJson);
+        Assert.True(p.HbbtvOff);
+        Assert.True(p.AdIdPresent);
+        Assert.False(p.TvPlusConsent);
+        Assert.False(p.ServicesKnown);
+    }
+
+    [Fact]
+    public void TvPrivacy_UnknownValuesStayNull()
+    {
+        var p = VetroParse.TvPrivacy("{\"hbbtv\":{\"off\":null},\"adId\":{\"psidPresent\":null},\"tvPlusConsent\":null}");
+        Assert.Null(p.HbbtvOff); Assert.Null(p.AdIdPresent); Assert.Null(p.TvPlusConsent);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("nope")]
+    [InlineData("[]")]
+    [InlineData("{\"error\":\"busy\"}")]
+    public void TvPrivacy_UnexpectedAnswer_IsNull(string json) => Assert.Null(VetroParse.TvPrivacy(json));
+
+    [Fact]
+    public void DebloatServices_CountsScreenRecognitionApartFromTheOtherServices()
+    {
+        var p = new VetroTvPrivacy();
+        Assert.True(VetroParse.DebloatServices(DebloatJson, p));
+        Assert.True(p.ServicesKnown);
+        Assert.Equal(3, p.RecognitionTotal); Assert.Equal(2, p.RecognitionOff);     // iacr, canalysis, contents-recognition
+        Assert.Equal(3, p.OtherTotal); Assert.Equal(2, p.OtherOff);
+    }
+
+    [Theory]
+    [InlineData("com.samsung.tv.acr", true)]
+    [InlineData("com.samsung.tv.acr-service-app", true)]
+    [InlineData("com.samsung.tv.vision-data-recognition-service", true)]
+    [InlineData("com.samsung.tv.nvision-analysis-dbmgr", true)]
+    [InlineData("com.samsung.tv.acrobat", false)]
+    [InlineData("adplatform", false)]
+    public void DebloatServices_KnowsTheRecognitionServicesByName(string id, bool recognition)
+    {
+        var p = new VetroTvPrivacy();
+        VetroParse.DebloatServices("{\"services\":[{\"package\":\"" + id + "\",\"app_id\":\"" + id + "\",\"disabled\":false}]}", p);
+        Assert.Equal(recognition ? 1 : 0, p.RecognitionTotal);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("{\"error\":\"busy\"}")]
+    [InlineData("{\"services\":{}}")]
+    public void DebloatServices_UnexpectedAnswer_IsFalse(string json) => Assert.False(VetroParse.DebloatServices(json, new VetroTvPrivacy()));
 }
 
 public class VetroTextTests
@@ -178,6 +264,32 @@ public class VetroTextTests
     [InlineData("ends.", "ends.")]
     [InlineData("", "")]
     public void ShortName(string id, string expected) => Assert.Equal(expected, VetroParse.ShortName(id));
+
+    [Fact]
+    public void RecognitionText_SaysOffOrHowManyAreOn()
+    {
+        Assert.Null(VetroParse.RecognitionText(null, true));
+        Assert.Null(VetroParse.RecognitionText(new VetroTvPrivacy(), true));          // Vetro's list not read
+        Assert.Equal("Apagado", VetroParse.RecognitionText(new VetroTvPrivacy { ServicesKnown = true, RecognitionTotal = 3, RecognitionOff = 3 }, true));
+        Assert.Equal("1 of 3 on", VetroParse.RecognitionText(new VetroTvPrivacy { ServicesKnown = true, RecognitionTotal = 3, RecognitionOff = 2 }, false));
+        Assert.Equal("No hay en esta TV", VetroParse.RecognitionText(new VetroTvPrivacy { ServicesKnown = true }, true));
+    }
+
+    [Fact]
+    public void OtherServicesText_CountsTheOnesOff()
+    {
+        Assert.Equal("8 de 8 apagados", VetroParse.OtherServicesText(new VetroTvPrivacy { ServicesKnown = true, OtherTotal = 8, OtherOff = 8 }, true));
+        Assert.Equal("5 of 8 off", VetroParse.OtherServicesText(new VetroTvPrivacy { ServicesKnown = true, OtherTotal = 8, OtherOff = 5 }, false));
+        Assert.Null(VetroParse.OtherServicesText(null, false));
+    }
+
+    [Fact]
+    public void YesNo_LeavesAnUnknownValueOut()
+    {
+        Assert.Equal("sí", VetroParse.YesNo(true, "sí", "no"));
+        Assert.Equal("no", VetroParse.YesNo(false, "sí", "no"));
+        Assert.Null(VetroParse.YesNo(null, "sí", "no"));
+    }
 }
 
 public class VetroClientTests
@@ -336,6 +448,28 @@ public class VetroClientTests
         var c = new VetroClient(new HttpClient(h), baseUrl: "http://192.168.0.10:8099/");
         Assert.Equal(1, (await c.Privacy()).Domains);
         Assert.Equal("http://192.168.0.10:8099/dns", h.Seen[0].Req.RequestUri.ToString());
+    }
+
+    [Fact]
+    public async Task TvPrivacy_ReadsBothAnswers()
+    {
+        var h = new FakeHandler { Reply = r => Task.FromResult(Json(r.RequestUri.AbsolutePath == "/privacy" ? VetroParseTests.PrivacyJson : VetroParseTests.DebloatJson)) };
+        var p = await new VetroClient(new HttpClient(h)).TvPrivacy();
+        Assert.Equal(new[] { "/privacy", "/debloat" }, h.Seen.Select(x => x.Req.RequestUri.AbsolutePath));
+        Assert.True(p.HbbtvOff);
+        Assert.True(p.ServicesKnown);
+        Assert.Equal(3, p.RecognitionTotal);
+    }
+
+    [Fact]
+    public async Task TvPrivacy_KeepsWhatAnswered_AndIsNullWhenNothingDid()
+    {
+        var onlyList = new FakeHandler { Reply = r => Task.FromResult(r.RequestUri.AbsolutePath == "/privacy" ? Json("{\"error\":\"x\"}", HttpStatusCode.ServiceUnavailable) : Json(VetroParseTests.DebloatJson)) };
+        var p = await new VetroClient(new HttpClient(onlyList)).TvPrivacy();
+        Assert.Null(p.HbbtvOff);
+        Assert.Equal(2, p.RecognitionOff);
+        var none = new FakeHandler { Reply = _ => Task.FromResult(Json("{}", HttpStatusCode.NotFound)) };
+        Assert.Null(await new VetroClient(new HttpClient(none)).TvPrivacy());
     }
 }
 
@@ -585,6 +719,32 @@ public class RunningAppsTests
     [Fact]
     public void SortRunning_WorksWithoutMemory() =>
         Assert.Equal(new[] { "a", "b" }, LauncherLogic.SortRunning(new[] { ("b", "B"), ("a", "A") }, null).Select(x => x.id).ToArray());
+
+    [Theory]
+    [InlineData(245, 41.4, true, "245 MB · 41 %")]
+    [InlineData(245, 41.6, false, "245 MB · 42%")]
+    [InlineData(245, null, true, "245 MB")]
+    [InlineData(0, 3.0, true, "3 %")]
+    [InlineData(0, null, true, "")]
+    public void RunningSide_MemoryAndCpu(long mb, double? cpu, bool es, string want) => Assert.Equal(want, LauncherLogic.RunningSide(mb, cpu, es));
+
+    [Theory]
+    [InlineData(3.0, true)]
+    [InlineData(10.0, true)]
+    [InlineData(42.0, false)]
+    [InlineData(0.0, false)]
+    [InlineData(null, false)]
+    public void CpuIsRecent_OnlyForAShortSample(double? seconds, bool want) => Assert.Equal(want, LauncherLogic.CpuIsRecent(seconds));
+
+    [Fact]
+    public void KeepSelection_FollowsTheSameApp()
+    {
+        var before = new[] { "nf", "yt", "plex" };
+        Assert.Equal(0, LauncherLogic.KeepSelection(before, 1, new[] { "yt", "nf", "plex" }));     // re-sorted: still on YouTube
+        Assert.Equal(1, LauncherLogic.KeepSelection(before, 1, new[] { "nf", "plex" }));           // closed: same place
+        Assert.Equal(0, LauncherLogic.KeepSelection(before, 2, new[] { "nf" }));                   // fewer rows: the last one
+        Assert.Equal(0, LauncherLogic.KeepSelection(before, 1, new string[0]));
+    }
 }
 
 public class VetroLooksTests

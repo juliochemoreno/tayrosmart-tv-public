@@ -20,6 +20,8 @@ internal sealed class VetroStatus
     public long AvailableMb, TotalMb, SwapUsedMb;
     public int? TempC;
     public double UptimeSeconds;
+    // Seconds since the sample before this one (Vetro's, whoever asked): the CPU figures cover that time. Null on the first.
+    public double? IntervalSeconds;
     public List<VetroApp> Apps = new List<VetroApp>();
 }
 
@@ -27,6 +29,18 @@ internal sealed class VetroApp
 {
     public string AppId;
     public long RssMb;
+    // Its processes' CPU since the previous sample, in percent of one core as Vetro and top count it (a busy app on two
+    // cores reads 150). Null when Vetro had no earlier sample of them.
+    public double? CpuPercent;
+}
+
+// What the TV shares, for a read-only summary (GET /privacy and GET /debloat). Null fields: the TV did not say.
+internal sealed class VetroTvPrivacy
+{
+    public bool? HbbtvOff, AdIdPresent, TvPlusConsent;
+    // Services Vetro's Debloater lists: the ones that recognise what is on screen, and the other ad and data services.
+    public int RecognitionTotal, RecognitionOff, OtherTotal, OtherOff;
+    public bool ServicesKnown;
 }
 
 internal sealed class VetroPrivacy
@@ -103,9 +117,11 @@ internal static class VetroParse
                 if (tel.TryGetProperty("soctemp_c", out var t) && t.ValueKind == JsonValueKind.Number) s.TempC = (int)Math.Round(t.GetDouble());
                 if (tel.TryGetProperty("uptime_s", out var u) && u.ValueKind == JsonValueKind.Number) s.UptimeSeconds = u.GetDouble();
             }
+            if (root.TryGetProperty("intervalSeconds", out var iv) && iv.ValueKind == JsonValueKind.Number) s.IntervalSeconds = iv.GetDouble();
             if (root.TryGetProperty("processes", out var procs) && procs.ValueKind == JsonValueKind.Array)
             {
                 var byApp = new Dictionary<string, long>();
+                var cpuByApp = new Dictionary<string, double>();
                 foreach (var p in procs.EnumerateArray())
                 {
                     if (p.ValueKind != JsonValueKind.Object) continue;
@@ -113,13 +129,61 @@ internal static class VetroParse
                     var id = Str(p, "appId");
                     if (string.IsNullOrEmpty(id)) continue;
                     byApp[id] = (byApp.TryGetValue(id, out var sum) ? sum : 0) + Long(p, "rssBytes");
+                    if (p.TryGetProperty("cpuPercent", out var c) && c.ValueKind == JsonValueKind.Number)
+                        cpuByApp[id] = (cpuByApp.TryGetValue(id, out var cs) ? cs : 0) + c.GetDouble();
                 }
-                s.Apps = byApp.Select(kv => new VetroApp { AppId = kv.Key, RssMb = kv.Value / Mb })
+                s.Apps = byApp.Select(kv => new VetroApp { AppId = kv.Key, RssMb = kv.Value / Mb, CpuPercent = cpuByApp.TryGetValue(kv.Key, out var cpu) ? cpu : (double?)null })
                     .OrderByDescending(a => a.RssMb).ThenBy(a => a.AppId, StringComparer.Ordinal).ToList();
             }
             return s;
         }
         catch (JsonException) { return null; }
+    }
+
+    // The services that recognise what is on screen (ACR), by the names Vetro's Debloater and Quiet Tizen use for them.
+    static readonly Regex RecognitionRe = new Regex(@"acr-service|^com\.samsung\.tv\.i?acr$|canalysis|contents-recognition|vision-data-recognition|nvision-analysis|screen-analysis");
+
+    // GET /privacy: what the TV's settings say about HbbTV, the advertising id and TV Plus. Null when the answer is not
+    // Vetro's privacy read.
+    public static VetroTvPrivacy TvPrivacy(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("hbbtv", out var h) || h.ValueKind != JsonValueKind.Object) return null;
+            return new VetroTvPrivacy
+            {
+                HbbtvOff = NullableBool(h, "off"),
+                AdIdPresent = root.TryGetProperty("adId", out var ad) && ad.ValueKind == JsonValueKind.Object ? NullableBool(ad, "psidPresent") : null,
+                TvPlusConsent = NullableBool(root, "tvPlusConsent"),
+            };
+        }
+        catch (JsonException) { return null; }
+    }
+
+    // GET /debloat: the ad, recognition and data services Vetro can switch off, and whether each one is off. Adds the counts
+    // to `into`; false when the answer is not that list.
+    public static bool DebloatServices(string json, VetroTvPrivacy into)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("services", out var list) || list.ValueKind != JsonValueKind.Array) return false;
+            foreach (var x in list.EnumerateArray())
+            {
+                if (x.ValueKind != JsonValueKind.Object) continue;
+                string pkg = Str(x, "package") ?? "", app = Str(x, "app_id") ?? "";
+                if (pkg.Length == 0 && app.Length == 0) continue;
+                bool off = Bool(x, "disabled");
+                if (RecognitionRe.IsMatch(pkg) || RecognitionRe.IsMatch(app)) { into.RecognitionTotal++; if (off) into.RecognitionOff++; }
+                else { into.OtherTotal++; if (off) into.OtherOff++; }
+            }
+            into.ServicesKnown = true;
+            return true;
+        }
+        catch (JsonException) { return false; }
     }
 
     // GET /dns: the local DNS filter.
@@ -518,6 +582,27 @@ internal static class VetroParse
         return dot >= 0 && dot < appId.Length - 1 ? appId.Substring(dot + 1) : appId;
     }
 
+    // "Off" when every recognition service Vetro lists is switched off, else how many are on; null when unknown.
+    public static string RecognitionText(VetroTvPrivacy p, bool es)
+    {
+        if (p == null || !p.ServicesKnown) return null;
+        if (p.RecognitionTotal == 0) return es ? "No hay en esta TV" : "None on this TV";
+        int on = p.RecognitionTotal - p.RecognitionOff;
+        if (on == 0) return es ? "Apagado" : "Off";
+        return es ? $"{on} de {p.RecognitionTotal} encendidos" : $"{on} of {p.RecognitionTotal} on";
+    }
+
+    // The other ad and data services: how many of them are off.
+    public static string OtherServicesText(VetroTvPrivacy p, bool es)
+    {
+        if (p == null || !p.ServicesKnown) return null;
+        if (p.OtherTotal == 0) return es ? "No hay en esta TV" : "None on this TV";
+        return es ? $"{p.OtherOff} de {p.OtherTotal} apagados" : $"{p.OtherOff} of {p.OtherTotal} off";
+    }
+
+    // A yes/no the TV may not have said: one of two words, or null.
+    public static string YesNo(bool? v, string yes, string no) => v == null ? null : v.Value ? yes : no;
+
     public static string PrivacyText(VetroPrivacy p, bool es) =>
         p == null ? null : !p.Active ? (es ? "Desactivada" : "Off")
         : es ? $"Activa · {p.Domains} dominios bloqueados" : $"On · {p.Domains} domains blocked";
@@ -607,6 +692,8 @@ internal static class VetroParse
     static long Long(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : 0;
     static bool Bool(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+    static bool? NullableBool(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False) ? v.GetBoolean() : (bool?)null;
     static string Str(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 }
@@ -652,6 +739,23 @@ internal sealed class VetroClient
     }
 
     public Task<VetroPrivacy> Privacy() => Get("/dns", VetroParse.Privacy);
+
+    // What the TV shares: its own privacy settings (GET /privacy) and the services in Vetro's Debloater (GET /debloat).
+    // Null when Vetro answers neither.
+    public async Task<VetroTvPrivacy> TvPrivacy()
+    {
+        var p = await Get("/privacy", VetroParse.TvPrivacy).ConfigureAwait(false);
+        var services = await Get("/debloat", json => { var t = new VetroTvPrivacy(); return VetroParse.DebloatServices(json, t) ? t : null; }).ConfigureAwait(false);
+        if (p == null && services == null) return null;
+        p ??= new VetroTvPrivacy();
+        if (services != null)
+        {
+            p.ServicesKnown = true;
+            p.RecognitionTotal = services.RecognitionTotal; p.RecognitionOff = services.RecognitionOff;
+            p.OtherTotal = services.OtherTotal; p.OtherOff = services.OtherOff;
+        }
+        return p;
+    }
 
     public Task<VetroPerformance> Performance() => Get("/performance", VetroParse.Performance);
 

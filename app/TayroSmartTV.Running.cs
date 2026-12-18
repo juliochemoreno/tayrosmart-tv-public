@@ -8,10 +8,11 @@ using Tizen.NUI.BaseComponents;
 using Timer = Tizen.NUI.Timer;
 
 // Running apps, after the Task manager of Vetro's launcher: a mark under the Home row's apps that are open, and a panel that
-// lists the open apps with their memory (from Vetro, when it answers). OK goes to the app, holding OK closes it.
+// lists the open apps with their memory and CPU (from Vetro, when it answers). OK goes to the app, holding OK closes it.
+// While that list is on screen it is read again every few seconds, so the CPU stays current; closed, nothing is measured.
 public partial class TayroSmartTV
 {
-    sealed class RunApp { public string Id, Label; public long Mb; public object Context; }
+    sealed class RunApp { public string Id, Label; public long Mb; public double? Cpu; public object Context; }
 
     HashSet<string> runningIds = new HashSet<string>();
     readonly Dictionary<string, View> rowDots = new Dictionary<string, View>();
@@ -20,6 +21,8 @@ public partial class TayroSmartTV
     int runIndex = -1;
     bool runBusy;
     string runMemory;
+    Timer runTicker;
+    const uint RunTickMs = 3000;
 
     // The user's apps that are running now (never this launcher, system services or the TV viewer), largest first.
     async Task<List<RunApp>> ReadRunningApps()
@@ -44,9 +47,13 @@ public partial class TayroSmartTV
         var status = await Vetro.Monitor(true);
         runMemory = VetroParse.MemoryText(status, L.IsSpanish);
         var mb = new Dictionary<string, long>();
-        if (status != null) foreach (var a in status.Apps) if (a.AppId != null) mb[a.AppId] = a.RssMb;
+        var cpu = new Dictionary<string, double?>();
+        bool cpuRecent = status != null && LauncherLogic.CpuIsRecent(status.IntervalSeconds);
+        if (status != null) foreach (var a in status.Apps) if (a.AppId != null) { mb[a.AppId] = a.RssMb; if (cpuRecent) cpu[a.AppId] = a.CpuPercent; }
         var ordered = LauncherLogic.SortRunning(found.Select(f => (f.id, LookName(f.id) ?? (knownApps.TryGetValue(f.id, out var k) && !string.IsNullOrEmpty(k.Label) ? k.Label : f.label ?? VetroParse.ShortName(f.id)))), mb);
-        return ordered.Select(o => new RunApp { Id = o.id, Label = o.label, Mb = o.mb, Context = found.First(f => f.id == o.id).ctx }).ToList();
+        var apps = ordered.Select(o => new RunApp { Id = o.id, Label = o.label, Mb = o.mb, Cpu = cpu.TryGetValue(o.id, out var c) ? c : null, Context = found.First(f => f.id == o.id).ctx }).ToList();
+        if (runIndex >= 0) Log("running-read", new { n = apps.Count, interval = status?.IntervalSeconds, cpu = string.Join(",", apps.Where(a => a.Cpu != null).Select(a => VetroParse.ShortName(a.Id) + ":" + Math.Round(a.Cpu.Value))) });
+        return apps;
     }
 
     // Reads which apps are open and updates the marks under the row and the count on the tile.
@@ -56,7 +63,10 @@ public partial class TayroSmartTV
         runBusy = true;
         try
         {
-            runApps = await ReadRunningApps();
+            var fresh = await ReadRunningApps();
+            // Re-sorted by memory: the selection stays on the app it was on.
+            if (runIndex >= 0) runIndex = LauncherLogic.KeepSelection(runApps.Select(a => a.Id).ToList(), runIndex, fresh.Select(a => a.Id).ToList());
+            runApps = fresh;
             runningIds = new HashSet<string>(runApps.Select(a => a.Id));
             RefreshRunningDots();
             if (runIndex >= 0 && OnTasksCard) DrawRunning();
@@ -184,10 +194,29 @@ public partial class TayroSmartTV
         DrawRunning();
         runPop.Show(); runPop.RaiseToTop();
         RefreshRunning();
+        StartRunTicker();
         Log("control-open", new { cards = string.Join(",", ccCards.Select(c => c.key)) });
     }
 
-    void CloseRunning() { runPop?.Hide(); runIndex = -1; RefreshRunningDots(); }
+    void CloseRunning() { runTicker?.Stop(); runPop?.Hide(); runIndex = -1; RefreshRunningDots(); }
+
+    // Reads the open apps again every few seconds while the list of apps in use is on screen (Vetro's CPU figures cover the
+    // time since its previous sample). Stops on its own once the panel is closed.
+    void StartRunTicker()
+    {
+        if (runTicker == null)
+        {
+            runTicker = new Timer(RunTickMs);
+            runTicker.Tick += (s, e) =>
+            {
+                if (runIndex < 0) return false;
+                if (OnTasksCard) RefreshRunning();
+                return true;
+            };
+        }
+        runTicker.Stop();
+        runTicker.Start();
+    }
 
     void ShowCard(int index)
     {
@@ -268,7 +297,7 @@ public partial class TayroSmartTV
         {
             bool f = i == sel;
             string name = tasks ? runApps[i].Label : OnPictureCard ? L.PictureMode(shardCard.Rows[i].Label) : shardCard.Rows[i].Label;
-            string side = tasks ? (runApps[i].Mb > 0 ? runApps[i].Mb + " MB" : "") : CardStateText(shardCard.Rows[i]);
+            string side = tasks ? LauncherLogic.RunningSide(runApps[i].Mb, runApps[i].Cpu, L.IsSpanish) : CardStateText(shardCard.Rows[i]);
             var row = new View { Position2D = new Position2D(12, head - 4 + (i - ccTop) * (RowH + 4)), Size2D = new Size2D(W - 24, RowH), CornerRadius = new Vector4(14, 14, 14, 14), BackgroundColor = f ? Text : new Color(0, 0, 0, 0) };
             var nl = Label(name, 20, 0, W - 24 - 240, RowH, 27, f ? Bg : Text, UiFont, "medium");
             nl.VerticalAlignment = VerticalAlignment.Center; nl.Ellipsis = true;

@@ -13,6 +13,9 @@ Tested on a Samsung UN50U8000F (Tizen 10).
 - **Inputs**: the HDMI inputs with the names you gave them in Vetro, and USB drives while they are plugged in (opened
   in My Contents).
 - **Apps page**, a **control center** and **settings** grouped by topic, plus a simple mode with less on screen.
+  The control center's running apps show each app's memory and CPU, and Settings → Vetro sums up the TV's privacy as
+  Vetro reads it: screen recognition (ACR), Samsung's ad and data services, HbbTV, the advertising ID and the TV Plus
+  consent.
 - **A bar over apps**: pressing Home inside an app shows the apps row over it instead of leaving it. With a Vetro
   that hands the Home key to TayroSmart ([andrearicci93/vetro#465](https://github.com/andrearicci93/vetro/pull/465)),
   the app keeps playing under the bar; otherwise it pauses while the bar is up.

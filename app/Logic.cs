@@ -87,6 +87,33 @@ internal static class LauncherLogic
         apps.Select(a => (a.id, a.label, mb != null && mb.TryGetValue(a.id, out long m) ? m : 0L))
             .OrderByDescending(a => a.Item3).ThenBy(a => a.label, StringComparer.OrdinalIgnoreCase).ToList();
 
+    // The right side of a running app's row: its memory and, when Vetro measured it, its CPU ("245 MB · 41 %"). The CPU is
+    // Vetro's own figure: percent of one core, as top shows it.
+    public static string RunningSide(long mb, double? cpu, bool es)
+    {
+        string mem = mb > 0 ? mb + " MB" : "";
+        if (cpu == null) return mem;
+        string c = Math.Round(cpu.Value).ToString(System.Globalization.CultureInfo.InvariantCulture) + (es ? " %" : "%");
+        return mem.Length > 0 ? mem + " · " + c : c;
+    }
+
+    // Vetro's CPU figures cover the time since its previous sample, which may be minutes old: shown only when that is short.
+    public const double CpuFreshSeconds = 10;
+    public static bool CpuIsRecent(double? intervalSeconds) => intervalSeconds is double s && s > 0 && s <= CpuFreshSeconds;
+
+    // Where the selection goes when the list is read again: the same app while it is still there, else the same place.
+    public static int KeepSelection(IReadOnlyList<string> before, int index, IReadOnlyList<string> after)
+    {
+        if (after == null || after.Count == 0) return 0;
+        if (before != null && index >= 0 && index < before.Count)
+        {
+            int at = -1;
+            for (int i = 0; i < after.Count; i++) if (after[i] == before[index]) { at = i; break; }
+            if (at >= 0) return at;
+        }
+        return Math.Max(0, Math.Min(index, after.Count - 1));
+    }
+
     // ---------- Guide grid
 
     // Which programme of a row (ordered by start) has the focus for a moment in time: the one on then, else the next one,

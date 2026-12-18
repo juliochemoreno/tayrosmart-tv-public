@@ -188,8 +188,31 @@ public sealed partial class TayroSmartTV
         new SetRow { Label = L.VetroMemoryTitle, Glyph = "info", Async = true, Value = () => VetroParse.MemoryText(Vetro.Monitor(fresh: true).GetAwaiter().GetResult(), L.IsSpanish) ?? L.VetroMissing, Hint = L.VetroMemoryHint },
         new SetRow { Label = L.VetroTempTitle, Glyph = "info", Async = true, Value = () => Vetro.Monitor().GetAwaiter().GetResult()?.TempC is int t ? t + " °C" : Unavailable, Hint = L.VetroTempHint },
         new SetRow { Label = L.VetroAppsTitle, Glyph = "apps", Async = true, Value = () => VetroParse.AppsText(Vetro.Monitor().GetAwaiter().GetResult(), VetroSkipApps, 3, L.IsSpanish) ?? Unavailable, Hint = L.VetroAppsHint },
-        new SetRow { Label = L.VetroPrivacyTitle, Glyph = "info", Async = true, Value = () => VetroParse.PrivacyText(Vetro.Privacy().GetAwaiter().GetResult(), L.IsSpanish) ?? Unavailable, Hint = L.VetroPrivacyHint }
+        new SetRow { Label = L.VetroPrivacyTitle, Glyph = "info", Async = true, Value = () => VetroParse.PrivacyText(Vetro.Privacy().GetAwaiter().GetResult(), L.IsSpanish) ?? Unavailable, Hint = L.VetroPrivacyHint },
+        new SetRow { Label = L.TvPrivacyTitle, Glyph = "info", Chevron = true, Async = true, Value = TvPrivacySummary, Hint = L.TvPrivacyHint, Run = () => PushSet(L.TvPrivacyTitle, TvPrivacySettings) }
     };
+
+    // ---------- What the TV shares, as Vetro reads it (GET /privacy and /debloat). Read only: Vetro's Debloater changes it.
+
+    string TvPrivacySummary()
+    {
+        var text = VetroParse.RecognitionText(Vetro.TvPrivacy().GetAwaiter().GetResult(), L.IsSpanish);
+        return text == null ? Unavailable : "ACR: " + text;
+    }
+
+    List<SetRow> TvPrivacySettings()
+    {
+        // One read for the whole page: the rows ask for their values one after another on the settings worker.
+        var read = new Lazy<VetroTvPrivacy>(() => Vetro.TvPrivacy().GetAwaiter().GetResult());
+        return new List<SetRow>
+        {
+            new SetRow { Label = L.RecognitionTitle, Glyph = "info", Async = true, Value = () => VetroParse.RecognitionText(read.Value, L.IsSpanish) ?? Unavailable, Hint = L.RecognitionHint },
+            new SetRow { Label = L.AdServicesTitle, Glyph = "info", Async = true, Value = () => VetroParse.OtherServicesText(read.Value, L.IsSpanish) ?? Unavailable, Hint = L.AdServicesHint },
+            new SetRow { Label = "HbbTV", Glyph = "info", Async = true, Value = () => VetroParse.YesNo(read.Value?.HbbtvOff, L.Off, L.On) ?? Unavailable, Hint = L.HbbtvHint },
+            new SetRow { Label = L.AdIdTitle, Glyph = "info", Async = true, Value = () => VetroParse.YesNo(read.Value?.AdIdPresent, L.AdIdSaved, L.AdIdNone) ?? Unavailable, Hint = L.AdIdHint },
+            new SetRow { Label = L.TvPlusTitle, Glyph = "info", Async = true, Value = () => VetroParse.YesNo(read.Value?.TvPlusConsent, L.ConsentGiven, L.ConsentNotGiven) ?? Unavailable, Hint = L.TvPlusHint }
+        };
+    }
 
     List<SetRow> AboutSettings() => new List<SetRow>
     {

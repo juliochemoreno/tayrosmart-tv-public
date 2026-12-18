@@ -26,6 +26,26 @@ public sealed partial class TayroSmartTV
     bool powerOnPending;
 
     static int VInt(string key) => vconf_get_int(key, out int v) == 0 ? v : -1;
+    static string VStr(string key)
+    {
+        IntPtr p = vconf_get_str(key);
+        if (p == IntPtr.Zero) return null;
+        try { return Marshal.PtrToStringAnsi(p); } finally { free(p); }
+    }
+
+    // The input as the TV reports it, logged when it changes (Vetro issue #422): the number Samsung's Home reads
+    // (memory/system/source_type: 0 TV, 13-16 HDMI 1-4), which The Frame 2023 leaves at -1 on HDMI 2-4; the text the TV's
+    // own service writes (memory/tvs/sourcetype, "SOURCE_TYPE_HDMI2"); and the app on screen.
+    string lastSourceKeys;
+    void LogSourceKeys()
+    {
+        int number = VInt("memory/system/source_type");
+        string text = VStr("memory/tvs/sourcetype"), front = VStr("memory/appfw/current_fullscreen_appid");
+        string keys = number + "|" + text + "|" + front;
+        if (keys == lastSourceKeys) return;
+        lastSourceKeys = keys;
+        Log("source-keys", new { number, text, front, paused });
+    }
 
     void WatchPower()
     {
@@ -50,6 +70,7 @@ public sealed partial class TayroSmartTV
             if (ps != lastPowerState || io != lastInstantOn || gap > 8000 || sysPs != lastSysPower)
                 Log("power-tick", new { ps, sys = sysPs, io, gap, paused, inViewer, lastLaunched, why });
             lastPowerState = ps; lastInstantOn = io; lastSysPower = sysPs;
+            LogSourceKeys();
             if (why != null) PowerOn(why);
             return true;
         };
