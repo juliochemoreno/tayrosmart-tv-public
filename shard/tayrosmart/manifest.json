@@ -1,10 +1,10 @@
 {
   "id": "tayrosmart",
   "name": "TayroSmart TV",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "apiVersion": 1,
   "description": "Companion of the TayroSmart TV home screen: shows whether it is installed and makes it the Home key's launcher.",
-  "author": "Tayrosoft",
+  "author": "juliochemoreno",
   "permissions": [],
   "main": "index.js",
   "ui": { "label": "TayroSmart" }

@@ -8,4 +8,9 @@ its place in Vetro:
 - shows whether TayroSmart TV is installed, and which version;
 - makes it the launcher the Home key opens (Vetro's custom launcher), or gives the Home key back to Samsung's Home.
 
-It talks to Vetro over its local API (`GET /dock`, `POST /dock`) and needs no `exec` permission.
+Get the app itself from [TayroSmart TV's releases](https://github.com/juliochemoreno/tayrosmart-tv-public/releases).
+
+- **Connects to** Vetro's dashboard on the TV only (`127.0.0.1:8099`, `GET /dock` and `POST /dock`), no other host.
+- **Reads** TayroSmart's manifest (`/opt/usr/apps/TayroSmartTV/tizen-manifest.xml`) for the installed version.
+- **Stores** only the last error, in its own config.
+- **Runs** no commands: no `exec` permission.
