@@ -1,0 +1,16 @@
+# Build output
+app/bin/
+app/obj/
+app/out/
+dist/
+tests/TayroSmartTV.Tests/bin/
+tests/TayroSmartTV.Tests/obj/
+logs/
+
+# Optional local folders: the TV's own libraries and the live TV module (see README)
+sdk/
+app/private/
+
+.DS_Store
+.vscode/
+.idea/

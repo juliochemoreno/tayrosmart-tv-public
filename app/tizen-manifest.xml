@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns="http://tizen.org/ns/packages" package="TayroSmartTV" version="0.7.0" api-version="6.0">
+  <profile name="tv"/>
+  <ui-application appid="TayroSmartTV.Native" exec="TayroSmartTV.dll" type="dotnet" multiple="false" taskmanage="true" launch_mode="single">
+    <label>TayroSmart TV</label>
+    <icon>TayroSmartTV.png</icon>
+    <metadata key="http://tizen.org/metadata/prefer_dotnet_aot" value="true"/>
+    <!-- Samsung metadata (homereturnsupport, reset, prefer_instant_reset, built-in-app) is NOT declared here: the
+         installer rejects it with error -138 under the Partner certificate. -->
+  </ui-application>
+  <privileges>
+    <privilege>http://tizen.org/privilege/appmanager.launch</privilege>
+    <privilege>http://tizen.org/privilege/internet</privilege>
+    <privilege>http://tizen.org/privilege/appmanager.kill.bgapp</privilege>
+    <privilege>http://tizen.org/privilege/bluetooth</privilege>
+  </privileges>
+</manifest>

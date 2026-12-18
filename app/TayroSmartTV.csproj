@@ -1,0 +1,69 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <UseAppHost>false</UseAppHost>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <DebugType>none</DebugType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TizenReferenceDir Condition="'$(TizenReferenceDir)'==''">../sdk/tv-framework</TizenReferenceDir>
+    <SamsungFwDir Condition="'$(SamsungFwDir)'==''">../sdk/samsung-fw</SamsungFwDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Localization.cs"/>
+    <Compile Include="QuickSettings.cs"/>
+    <Compile Include="LiveShelf.cs"/>
+    <Compile Include="Logic.cs"/>
+    <Compile Include="VetroClient.cs"/>
+    <Compile Include="AudioOut.cs"/>
+    <Compile Include="TayroSmartTV.Overlay.cs"/>
+    <Compile Include="NumberEntry.cs"/>
+    <Compile Include="GuideReply.cs"/>
+    <Compile Include="TayroSmartTV.Guide.cs"/>
+    <Compile Include="TayroSmartTV.GuideGrid.cs"/>
+    <Compile Include="TayroSmartTV.Running.cs"/>
+    <Compile Include="TayroSmartTV.Looks.cs"/>
+    <Compile Include="TayroSmartTV.cs"/>
+    <Compile Include="TayroSmartTV.Telemetry.cs"/>
+    <Compile Include="TayroSmartTV.Power.cs"/>
+    <Compile Include="TayroSmartTV.Home.cs"/>
+    <Compile Include="TayroSmartTV.Apps.cs"/>
+    <Compile Include="TayroSmartTV.Tv.cs"/>
+    <Compile Include="TayroSmartTV.Fullscreen.cs"/>
+    <Compile Include="TayroSmartTV.Feeds.cs"/>
+    <Compile Include="TayroSmartTV.Settings.cs"/>
+    <Compile Include="TayroSmartTV.Weather.cs"/>
+    <Compile Include="TayroSmartTV.Launch.cs"/>
+    <Compile Include="TayroSmartTV.Input.cs"/>
+    <Compile Include="NoLiveTv.cs"/>
+    <Compile Include="private/Route4Probe.cs" Condition="Exists('private/Route4Probe.cs')"/>
+    <Compile Include="private/Route4Read.cs" Condition="Exists('private/Route4Read.cs')"/>
+  </ItemGroup>
+  <!-- Tizen's own libraries are on every TV and never shipped in the package. Built against the ones taken from the TV
+       when they are here (sdk/, not in the repository), else against the public TizenFX package of the same API level. -->
+  <ItemGroup Condition="Exists('$(TizenReferenceDir)/Tizen.dll')">
+    <Reference Include="Tizen"><HintPath>$(TizenReferenceDir)/Tizen.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Tizen.Log"><HintPath>$(TizenReferenceDir)/Tizen.Log.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Tizen.Applications.Common"><HintPath>$(TizenReferenceDir)/Tizen.Applications.Common.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Tizen.Applications.UI"><HintPath>$(TizenReferenceDir)/Tizen.Applications.UI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Tizen.NUI"><HintPath>$(TizenReferenceDir)/Tizen.NUI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Tizen.Network.Connection"><HintPath>$(TizenReferenceDir)/Tizen.Network.Connection.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Tizen.Runtime"><HintPath>$(TizenReferenceDir)/Tizen.Runtime.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <ItemGroup Condition="!Exists('$(TizenReferenceDir)/Tizen.dll')">
+    <PackageReference Include="Tizen.NET" Version="12.0.0.18510" ExcludeAssets="runtime" PrivateAssets="all"/>
+  </ItemGroup>
+  <!-- Without the local module, live TV fields that only it fills stay at their defaults: expected, not worth a warning. -->
+  <PropertyGroup Condition="!Exists('private/TvsLocal.cs')">
+    <NoWarn>$(NoWarn);CS0169;CS0414;CS0649</NoWarn>
+  </PropertyGroup>
+  <!-- Local-only module (never published): compiled only when private/TvsLocal.cs exists on this machine. -->
+  <PropertyGroup Condition="Exists('private/TvsLocal.cs')">
+    <DefineConstants>$(DefineConstants);TVS_LOCAL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('private/TvsLocal.cs')">
+    <Compile Include="private/TvsLocal.cs"/>
+    <Reference Include="Tizen.TV.Broadcast.TVService"><HintPath>$(SamsungFwDir)/Tizen.TV.Broadcast.TVService.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

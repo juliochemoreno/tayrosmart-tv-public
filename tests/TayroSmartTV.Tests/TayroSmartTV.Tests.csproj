@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Tests for the pure launcher logic and the Vetro client. app/Logic.cs is compiled by link, so no Tizen SDK assemblies are needed. -->
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../app/Logic.cs" Link="Logic.cs"/>
+    <Compile Include="../../app/LiveShelf.cs" Link="LiveShelf.cs"/>
+    <Compile Include="../../app/VetroClient.cs" Link="VetroClient.cs"/>
+    <Compile Include="../../app/NumberEntry.cs" Link="NumberEntry.cs"/>
+    <Compile Include="../../app/GuideReply.cs" Link="GuideReply.cs"/>
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0"/>
+    <PackageReference Include="xunit" Version="2.6.2"/>
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.5.4"/>
+  </ItemGroup>
+</Project>
