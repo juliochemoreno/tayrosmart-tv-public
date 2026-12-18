@@ -37,6 +37,14 @@ internal sealed class VetroPrivacy
     public bool Active => Enabled && Applied;
 }
 
+// Vetro's extra performance mode (GET /performance): while on, Vetro closes apps left in the background for IdleMinutes,
+// and never one that is playing sound.
+internal sealed class VetroPerformance
+{
+    public bool On;
+    public int IdleMinutes;
+}
+
 // A tile's own name and/or picture, set by the owner in Vetro.
 internal sealed class VetroLook
 {
@@ -115,6 +123,19 @@ internal static class VetroParse
     }
 
     // GET /dns: the local DNS filter.
+    public static VetroPerformance Performance(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("on", out var on) || (on.ValueKind != JsonValueKind.True && on.ValueKind != JsonValueKind.False)) return null;
+            int idle = root.TryGetProperty("idleMinutes", out var m) && m.ValueKind == JsonValueKind.Number && m.TryGetInt32(out int v) ? v : 0;
+            return new VetroPerformance { On = on.GetBoolean(), IdleMinutes = idle };
+        }
+        catch (JsonException) { return null; }
+    }
+
     public static VetroPrivacy Privacy(string json)
     {
         try
@@ -291,8 +312,8 @@ internal static class VetroParse
     public static readonly System.Text.RegularExpressions.Regex ShardIdRe = new System.Text.RegularExpressions.Regex("^[a-z][a-z0-9-]{1,31}$");
 
     // Vetro's row order as launcher keys (Vetro's state file: "row":{"order":["live:RF","app:<id>","source:14",...]}; GET /dock:
-    // "entries" in order, each with its "key"): an app's id, liveKey
-    // for the Live TV tile; inputs and custom tiles have no tile in this launcher's row and are left out.
+    // "entries" in order, each with its "key"): an app's id, liveKey for the Live TV tile, and an input's or a custom tile's own
+    // key ("source:<n>", "tile:<id>").
     public static List<string> RowOrder(string json, string liveKey)
     {
         var order = new List<string>();
@@ -316,7 +337,9 @@ internal static class VetroParse
             foreach (var k in keys)
             {
                 if (!LookKeyRe.IsMatch(k)) continue;
-                string key = k.StartsWith("app:", StringComparison.Ordinal) ? k.Substring(4) : k.StartsWith("live:", StringComparison.Ordinal) ? liveKey : null;
+                string key = k.StartsWith("app:", StringComparison.Ordinal) ? k.Substring(4) : k.StartsWith("live:", StringComparison.Ordinal) ? liveKey
+                    : k.StartsWith("tile:", StringComparison.Ordinal) && TileIdRe.IsMatch(k.Substring(5)) ? k
+                    : SourceKey(k) != null ? k : null;
                 if (key != null && !order.Contains(key)) order.Add(key);
             }
         }
@@ -340,6 +363,17 @@ internal static class VetroParse
                 w.WriteStartObject();
                 foreach (var name in new[] { "looks", "cards", "cardShards", "noMotion", "clock", "appStore", "rowCustomised" })
                     if (root.TryGetProperty(name, out var v)) { w.WritePropertyName(name); v.WriteTo(w); }
+                // Of the custom tiles only their ids and names: what they do (keys, apps, MQTT messages) stays in Vetro.
+                if (root.TryGetProperty("tiles", out var tiles) && tiles.ValueKind == JsonValueKind.Array)
+                {
+                    w.WriteStartArray("tiles");
+                    foreach (var t in tiles.EnumerateArray())
+                    {
+                        if (t.ValueKind != JsonValueKind.Object || !(Str(t, "id") is string id) || !(Str(t, "label") is string label)) continue;
+                        w.WriteStartObject(); w.WriteString("id", id); w.WriteString("label", label); w.WriteEndObject();
+                    }
+                    w.WriteEndArray();
+                }
                 foreach (var name in new[] { "entries", "allApps", "allAppsHidden" })
                 {
                     if (!root.TryGetProperty(name, out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
@@ -352,6 +386,9 @@ internal static class VetroParse
                         w.WriteString("key", key);
                         string icon = e.ValueKind == JsonValueKind.Object && name != "allAppsHidden" ? Str(e, "icon") : null;
                         if (icon != null) w.WriteString("icon", icon);
+                        // An input pinned to the row keeps its name: the tile shows it.
+                        string label = name == "entries" && e.ValueKind == JsonValueKind.Object && SourceKey(key) != null ? Str(e, "label") : null;
+                        if (label != null) w.WriteString("label", label);
                         w.WriteEndObject();
                     }
                     w.WriteEndArray();
@@ -361,6 +398,76 @@ internal static class VetroParse
             return Encoding.UTF8.GetString(ms.ToArray());
         }
         catch (JsonException) { return null; }
+    }
+
+    // A custom tile's id as Vetro makes it (dock-catalog.js TILE_ID): its name as a slug, numbered when two share it.
+    public static readonly System.Text.RegularExpressions.Regex TileIdRe = new System.Text.RegularExpressions.Regex("^[a-z0-9-]{1,24}$");
+
+    // GET /dock: Vetro's custom tiles (dashboard > Launcher > Tiles) that are in its row, in the row's order, with their names. A tile
+    // taken out of Vetro's row stays in its All apps, so it is not one of these; one without a name or a valid id is never a tile.
+    public static List<(string id, string label)> Tiles(string json)
+    {
+        var list = new List<(string id, string label)>();
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("tiles", out var tiles) || tiles.ValueKind != JsonValueKind.Array
+                || !root.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Array) return list;
+            var names = new Dictionary<string, string>();
+            foreach (var t in tiles.EnumerateArray())
+            {
+                if (t.ValueKind != JsonValueKind.Object) continue;
+                string id = Str(t, "id"), label = Str(t, "label")?.Trim();
+                if (id != null && TileIdRe.IsMatch(id) && !string.IsNullOrEmpty(label) && !names.ContainsKey(id)) names[id] = label;
+            }
+            foreach (var e in entries.EnumerateArray())
+            {
+                string key = e.ValueKind == JsonValueKind.Object ? Str(e, "key") : null;
+                if (key == null || !key.StartsWith("tile:", StringComparison.Ordinal)) continue;
+                string id = key.Substring(5);
+                if (names.TryGetValue(id, out var label) && !list.Exists(t => t.id == id)) list.Add((id, label));
+            }
+        }
+        catch (JsonException) { }
+        return list;
+    }
+
+    // The TV's source number in an input's row key ("source:14" is 14), or null for any other key.
+    static int? SourceKey(string key)
+    {
+        if (key == null || !key.StartsWith("source:", StringComparison.Ordinal) || key.Length > 12) return null;
+        return int.TryParse(key.Substring(7), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int n) ? n : (int?)null;
+    }
+
+    // GET /dock: the inputs the owner pinned to Vetro's row (from its Sources page), in the row's order, with the names they have
+    // there ("HDMI 2 - PC"). One without a name is left out.
+    public static List<(int source, string label)> RowInputs(string json)
+    {
+        var list = new List<(int source, string label)>();
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("entries", out var entries) || entries.ValueKind != JsonValueKind.Array) return list;
+            foreach (var e in entries.EnumerateArray())
+            {
+                if (e.ValueKind != JsonValueKind.Object || !(SourceKey(Str(e, "key")) is int n)) continue;
+                string label = Str(e, "label")?.Trim();
+                if (!string.IsNullOrEmpty(label) && !list.Exists(i => i.source == n)) list.Add((n, label));
+            }
+        }
+        catch (JsonException) { }
+        return list;
+    }
+
+    // Vetro lists one "usb:<app>" line among its inputs when the app that opens USB drives (My Contents) is installed and not
+    // turned off; null when it does not.
+    public static string UsbApp(List<VetroInput> inputs)
+    {
+        var line = (inputs ?? new List<VetroInput>()).Find(i => i.AppId != null && i.AppId.StartsWith("usb:", StringComparison.Ordinal));
+        string app = line?.AppId.Substring(4);
+        return app != null && System.Text.RegularExpressions.Regex.IsMatch(app, "^[A-Za-z0-9_.-]{1,120}$") ? app : null;
     }
 
     // GET /dock: the inputs Vetro found (only the connected ones when the owner chose so in Vetro), with the owner's names.
@@ -460,6 +567,22 @@ internal static class VetroParse
     }
 
     // The answer to api/open: {"ok":true} when Vetro took the launch.
+    // Vetro's api/home-wait answer: {"home": true, "id": "<press>"} hands us a Home press; {"home": false} is the time running out.
+    public static readonly Regex HomeIdRe = new Regex("^[0-9]{1,9}$");
+    public static (HomeWaitResult result, string id) HomeWait(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("home", out var home)) return (HomeWaitResult.Failed, null);
+            if (home.ValueKind == JsonValueKind.False) return (HomeWaitResult.None, null);
+            string id = Str(root, "id");
+            return home.ValueKind == JsonValueKind.True && id != null && HomeIdRe.IsMatch(id) ? (HomeWaitResult.Home, id) : (HomeWaitResult.Failed, null);
+        }
+        catch (JsonException) { return (HomeWaitResult.Failed, null); }
+    }
+
     public static string Accepted(string json)
     {
         try
@@ -487,6 +610,9 @@ internal static class VetroParse
     static string Str(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 }
+
+// Home over an app: what a wait at Vetro's api/home-wait ended with.
+public enum HomeWaitResult { None, Home, Unsupported, Failed }
 
 internal sealed class VetroClient
 {
@@ -527,6 +653,8 @@ internal sealed class VetroClient
 
     public Task<VetroPrivacy> Privacy() => Get("/dns", VetroParse.Privacy);
 
+    public Task<VetroPerformance> Performance() => Get("/performance", VetroParse.Performance);
+
     public Task<List<VetroInput>> Inputs() => Get("/dock", VetroParse.Inputs);
 
     // /dock is a large answer and slow while the TV is busy (right after our own cold start): a longer wait than usual.
@@ -540,6 +668,45 @@ internal sealed class VetroClient
     {
         if (slug == null || !VetroParse.SlugRe.IsMatch(slug)) return false;
         return await Send(HttpMethod.Post, "/plugins/launcher/api/open?slug=" + slug, "", VetroParse.Accepted).ConfigureAwait(false) != null;
+    }
+
+    // A press of one of Vetro's custom tiles: Vetro runs its actions (keys, apps, MQTT messages) and answers at once, before they run.
+    // Vetro takes it only from the TV itself, which is where this launcher runs.
+    public async Task<bool> PressTile(string id)
+    {
+        if (id == null || !VetroParse.TileIdRe.IsMatch(id)) return false;
+        return await Send(HttpMethod.Post, "/plugins/launcher/api/tile?id=" + id, "", VetroParse.Accepted).ConfigureAwait(false) != null;
+    }
+
+    // Home over an app (api/home-wait in Vetro's custom launcher mode): with another app in front we wait here for the next Home
+    // press instead of being launched by it, which would make the TV pause that app. Home: the press is ours to answer (HomeAck).
+    // None: the time ran out, or a newer wait replaced this one. Unsupported: this Vetro has no such route, so Home launches us as
+    // before. Failed: Vetro did not answer. Needs an HttpClient without its own short timeout (the wait lasts ms).
+    public async Task<(HomeWaitResult result, string id)> HomeWait(int ms, CancellationToken token)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        cts.CancelAfter(ms + 5000);
+        try
+        {
+            using var res = await http.GetAsync(baseUrl + "/plugins/launcher/api/home-wait?ms=" + ms, cts.Token).ConfigureAwait(false);
+            int code = (int)res.StatusCode;
+            if (code >= 400 && code < 500) { LastError = "home-wait answered " + code; return (HomeWaitResult.Unsupported, null); }
+            if (!res.IsSuccessStatusCode) { LastError = "home-wait answered " + code; return (HomeWaitResult.Failed, null); }
+            return VetroParse.HomeWait(await res.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false));
+        }
+        catch (Exception e) when (e is HttpRequestException || e is OperationCanceledException || e is TimeoutException)
+        {
+            LastError = "home-wait: " + (e is HttpRequestException ? e.Message : "no answer in time");
+            return (HomeWaitResult.Failed, null);
+        }
+    }
+
+    // Our answer to a Home press Vetro handed us: take it (we show the bar over the app) or decline it (Vetro launches us, the full Home).
+    // Vetro launches us anyway when no answer comes within about a second.
+    public async Task<bool> HomeAck(string id, bool take)
+    {
+        if (id == null || !VetroParse.HomeIdRe.IsMatch(id)) return false;
+        return await Send(HttpMethod.Post, "/plugins/launcher/api/home-ack?id=" + id + "&take=" + (take ? "1" : "0"), "", text => text).ConfigureAwait(false) != null;
     }
 
     // Closes an app that is running (Vetro's Stop now). The next Monitor() reads afresh.

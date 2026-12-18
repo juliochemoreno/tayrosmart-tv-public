@@ -55,6 +55,23 @@ public class VetroParseTests
     public void Monitor_UnexpectedAnswer_IsNull(string json) => Assert.Null(VetroParse.Monitor(json));
 
     [Fact]
+    public void Performance_ReadsOnAndIdleMinutes()
+    {
+        var p = VetroParse.Performance(@"{""on"":true,""status"":""on"",""keepOpen"":[],""choices"":[],""closed"":8,""recent"":[],""busy"":false,""legacy"":[],""idleMinutes"":15,""lowIdleMinutes"":2,""lowMemoryMiB"":500}");
+        Assert.True(p.On);
+        Assert.Equal(15, p.IdleMinutes);
+        Assert.False(VetroParse.Performance(@"{""on"":false}").On);
+        Assert.Equal(0, VetroParse.Performance(@"{""on"":false}").IdleMinutes);
+    }
+
+    [Theory]
+    [InlineData(@"{""error"":""Extra performance mode unreadable""}")]
+    [InlineData(@"{""on"":""yes""}")]
+    [InlineData(@"[]")]
+    [InlineData(@"not json")]
+    public void Performance_UnexpectedAnswer_IsNull(string json) => Assert.Null(VetroParse.Performance(json));
+
+    [Fact]
     public void Privacy_CountsDomainsAndNeedsBothFlags()
     {
         var p = VetroParse.Privacy(@"{""enabled"":true,""domains"":[""a.com"",""b.com"",""c.com""],""applied"":true,""resolvers"":[]}");
@@ -178,6 +195,48 @@ public class VetroClientTests
 
     static HttpResponseMessage Json(string body, HttpStatusCode code = HttpStatusCode.OK) =>
         new HttpResponseMessage(code) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+    [Theory]
+    [InlineData("{\"home\":true,\"id\":\"3\"}", HomeWaitResult.Home, "3")]
+    [InlineData("{\"home\":false}", HomeWaitResult.None, null)]
+    [InlineData("{\"home\":false,\"replaced\":true}", HomeWaitResult.None, null)]
+    [InlineData("{\"home\":true,\"id\":\"3;rm\"}", HomeWaitResult.Failed, null)]
+    [InlineData("{\"home\":true}", HomeWaitResult.Failed, null)]
+    [InlineData("[]", HomeWaitResult.Failed, null)]
+    [InlineData("nope", HomeWaitResult.Failed, null)]
+    public void HomeWait_ReadsVetrosAnswer(string json, HomeWaitResult want, string id)
+    {
+        var r = VetroParse.HomeWait(json);
+        Assert.Equal(want, r.result);
+        Assert.Equal(id, r.id);
+    }
+
+    [Fact]
+    public async Task HomeWait_AsksOnLoopback_AndA404MeansThisVetroHasNoHandOver()
+    {
+        var h = new FakeHandler { Reply = _ => Task.FromResult(Json("{\"home\":true,\"id\":\"7\"}")) };
+        var c = new VetroClient(new HttpClient(h));
+        Assert.Equal((HomeWaitResult.Home, "7"), await c.HomeWait(20000, CancellationToken.None));
+        Assert.Equal("http://127.0.0.1:8099/plugins/launcher/api/home-wait?ms=20000", h.Seen[0].Req.RequestUri.ToString());
+        Assert.Null(h.Seen[0].Req.Headers.Referrer);
+        h.Reply = _ => Task.FromResult(Json("{\"error\":\"Not found\"}", HttpStatusCode.NotFound));
+        Assert.Equal(HomeWaitResult.Unsupported, (await c.HomeWait(20000, CancellationToken.None)).result);
+        h.Reply = _ => Task.FromException<HttpResponseMessage>(new HttpRequestException("refused"));
+        Assert.Equal(HomeWaitResult.Failed, (await c.HomeWait(20000, CancellationToken.None)).result);
+    }
+
+    [Fact]
+    public async Task HomeAck_TakesOrDeclinesThePress_ById()
+    {
+        var h = new FakeHandler { Reply = _ => Task.FromResult(Json("{\"ok\":true}")) };
+        var c = new VetroClient(new HttpClient(h));
+        Assert.True(await c.HomeAck("7", true));
+        Assert.True(await c.HomeAck("8", false));
+        Assert.False(await c.HomeAck("7&take=1", true));
+        Assert.Equal(new[] { "/plugins/launcher/api/home-ack?id=7&take=1", "/plugins/launcher/api/home-ack?id=8&take=0" },
+            h.Seen.Select(s => s.Req.RequestUri.PathAndQuery).ToArray());
+        Assert.All(h.Seen, s => Assert.Equal(HttpMethod.Post, s.Req.Method));
+    }
 
     [Fact]
     public async Task Monitor_CallsVetroOnLoopback_WithoutOrigin_AndCaches()
@@ -467,6 +526,15 @@ public class GuideGridTests
 
     [Fact]
     public void ScrollTop_ShortList() => Assert.Equal(0, LauncherLogic.ScrollTop(3, 2, 6, 4));
+
+    // A row scrolls as a window (screen 1920, margins 132): it stays put while the focused card is in view.
+    [Theory]
+    [InlineData(0f, 132, 300, 0f)]            // first card, nothing to do
+    [InlineData(0f, 1700, 300, -212f)]        // past the right edge: brought in at the right margin
+    [InlineData(-1000f, 1300, 300, -1000f)]   // scrolled, moving left onto a card still in view: the row stays
+    [InlineData(-1000f, 1000, 300, -868f)]    // past the left edge: brought in at the left margin
+    [InlineData(-50f, 132, 300, 0f)]          // never past the row's start
+    public void TrackX_ScrollsOnlyAtTheEdges(float tx, int x, int w, float expected) => Assert.Equal(expected, LauncherLogic.TrackX(tx, x, w, 1920, 132));
 }
 
 public class RowEditTests
@@ -553,10 +621,10 @@ public class VetroLooksTests
 public class VetroRowOrderTests
 {
     [Fact]
-    public void RowOrder_MapsAppsAndLiveTv_SkipsInputs()
+    public void RowOrder_MapsAppsLiveTvTilesAndInputs()
     {
-        var o = VetroParse.RowOrder("{\"row\":{\"order\":[\"live:RF\",\"app:a.b\",\"source:14\",\"tile:x\",\"app:c.d\",\"app:a.b\",7]}}", "tv");
-        Assert.Equal(new[] { "tv", "a.b", "c.d" }, o.ToArray());
+        var o = VetroParse.RowOrder("{\"row\":{\"order\":[\"live:RF\",\"app:a.b\",\"source:14\",\"source:x\",\"tile:x\",\"tile:Bad_Id\",\"app:c.d\",\"app:a.b\",7]}}", "tv");
+        Assert.Equal(new[] { "tv", "a.b", "source:14", "tile:x", "c.d" }, o.ToArray());
     }
 
     [Theory]
@@ -707,7 +775,7 @@ public class VetroDockApiTests
         + "\"looks\":{\"app:SampleTV1.Player\":{\"name\":\"My TV\"},\"live:RF\":{\"picture\":\"059ba0890105\",\"library\":\"vetro/tv\"}},"
         + "\"entries\":[{\"slug\":\"livetv\",\"key\":\"live:RF\",\"appId\":\"source:0\",\"icon\":\"/opt/usr/home/owner/share/vetro-icon-live_RF-059ba0890105.png\"},"
         + "{\"slug\":\"sampletv\",\"key\":\"app:SampleTV1.Player\",\"appId\":\"SampleTV1.Player\",\"icon\":\"/opt/share/x.png\"},"
-        + "{\"slug\":\"in-hdmi2\",\"key\":\"source:14\",\"appId\":\"source:14\"},"
+        + "{\"slug\":\"in-hdmi2\",\"label\":\" HDMI 2 - PC \",\"key\":\"source:14\",\"appId\":\"source:14\"},"
         + "{\"slug\":\"youtube\",\"key\":\"app:9Ur5IzDKqV.TizenYouTube\",\"appId\":\"9Ur5IzDKqV.TizenYouTube\",\"shard\":true},"
         + "{\"slug\":\"allapps\",\"key\":null,\"appId\":\"panel:allapps\"}],"
         + "\"allAppsHidden\":[{\"slug\":\"samsung-promotion\",\"key\":\"app:yL49PNFmjW.PromotionApp\",\"appId\":\"yL49PNFmjW.PromotionApp\"}],"
@@ -716,7 +784,7 @@ public class VetroDockApiTests
     [Fact]
     public void RowOrder_FromEntries_WhenTheOwnerArrangedTheRow()
     {
-        Assert.Equal(new[] { "tv", "SampleTV1.Player", "9Ur5IzDKqV.TizenYouTube" }, VetroParse.RowOrder(Dock, "tv").ToArray());
+        Assert.Equal(new[] { "tv", "SampleTV1.Player", "source:14", "9Ur5IzDKqV.TizenYouTube" }, VetroParse.RowOrder(Dock, "tv").ToArray());
         Assert.Empty(VetroParse.RowOrder(Dock.Replace("\"rowCustomised\":true", "\"rowCustomised\":false"), "tv"));
     }
 
@@ -752,7 +820,57 @@ public class VetroDockApiTests
         Assert.Equal(VetroParse.Settings(Dock).AllAppsHidden, VetroParse.Settings(sub).AllAppsHidden);
         Assert.Equal(VetroParse.Looks(Dock)["live:RF"].Picture, VetroParse.Looks(sub)["live:RF"].Picture);
         Assert.Single(VetroParse.ShardTiles(Dock));                         // the Shards' tiles are read from the full answer
+        Assert.Equal(VetroParse.RowInputs(Dock), VetroParse.RowInputs(sub));      // an input's name is kept
     }
+
+    // The inputs the owner pinned to Vetro's row (from its Sources page), with the names they have there.
+    [Fact]
+    public void RowInputs_PinnedInVetrosRow_WithTheirNames()
+    {
+        Assert.Equal(new[] { (14, "HDMI 2 - PC") }, VetroParse.RowInputs(Dock).ToArray());
+        string other = Dock.Replace("\"label\":\" HDMI 2 - PC \",", "");      // no name: not a tile
+        Assert.Empty(VetroParse.RowInputs(other));
+        Assert.Empty(VetroParse.RowInputs("{\"entries\":[{\"key\":\"source:abc\",\"label\":\"X\"},{\"key\":\"source:999999\",\"label\":\"Y\"}]}"));
+        Assert.Empty(VetroParse.RowInputs("[]"));
+    }
+
+    // Vetro's custom tiles (dashboard > Launcher > Tiles): the ones in its row, in its order, with their names.
+    const string WithTiles = "{\"rowCustomised\":true,"
+        + "\"tiles\":[{\"id\":\"lights\",\"label\":\"Lights\",\"actions\":[{\"type\":\"mqtt\",\"topic\":\"home/lights\",\"payload\":\"off\"}]},"
+        + "{\"id\":\"pc\",\"label\":\" PC \",\"actions\":[{\"type\":\"key\",\"key\":\"KEY_HDMI2\"}]},"
+        + "{\"id\":\"Bad_Id\",\"label\":\"Bad\",\"actions\":[]},{\"id\":\"nameless\",\"label\":\"\",\"actions\":[]}],"
+        + "\"entries\":[{\"slug\":\"pc\",\"key\":\"tile:pc\",\"appId\":\"tile:pc\"},{\"slug\":\"yt\",\"key\":\"app:a.b\",\"appId\":\"a.b\"},"
+        + "{\"slug\":\"bad\",\"key\":\"tile:Bad_Id\",\"appId\":\"tile:Bad_Id\"},{\"slug\":\"nameless\",\"key\":\"tile:nameless\",\"appId\":\"tile:nameless\"},"
+        + "{\"slug\":\"gone\",\"key\":\"tile:gone\",\"appId\":\"tile:gone\"}]}";
+
+    [Fact]
+    public void Tiles_OnlyTheOnesInTheRow_InItsOrder_WithTheirNames()
+    {
+        // "lights" was taken out of the row; "gone" has no tile any more; a bad id or an empty name is never a tile.
+        Assert.Equal(new[] { ("pc", "PC") }, VetroParse.Tiles(WithTiles).ToArray());
+        Assert.Equal(new[] { "tile:pc", "a.b" }, VetroParse.RowOrder(WithTiles, "tv").Where(k => k != "tile:gone" && k != "tile:nameless").ToArray());
+        Assert.Empty(VetroParse.Tiles(Dock));
+        Assert.Empty(VetroParse.Tiles("[]"));
+    }
+
+    [Fact]
+    public void Subset_KeepsTheTilesNames_NotTheirActions()
+    {
+        string sub = VetroParse.DockSubset(WithTiles);
+        Assert.DoesNotContain("KEY_HDMI2", sub);            // what a tile does stays in Vetro
+        Assert.DoesNotContain("home/lights", sub);
+        Assert.Equal(VetroParse.Tiles(WithTiles), VetroParse.Tiles(sub));
+        Assert.Equal(sub, VetroParse.DockSubset(sub));
+    }
+
+    [Theory]
+    [InlineData("pc", true)]
+    [InlineData("hdmi-2", true)]
+    [InlineData("Bad_Id", false)]
+    [InlineData("a/b", false)]
+    [InlineData("", false)]
+    [InlineData("abcdefghijklmnopqrstuvwxy", false)]      // 25 characters: Vetro's ids have at most 24
+    public void TileId_AsVetroMakesThem(string id, bool ok) => Assert.Equal(ok, VetroParse.TileIdRe.IsMatch(id));
 
     [Theory]
     [InlineData("")]

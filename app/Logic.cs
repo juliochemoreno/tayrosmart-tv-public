@@ -124,6 +124,16 @@ internal static class LauncherLogic
         return t.Length == 0 ? "" : char.ToUpperInvariant(t[0]) + t.Substring(1);
     }
 
+    /// <summary>Where a row's track goes for the focused card, as a window: it stays put while the card is in view and moves just
+    /// enough to bring a card past either edge back inside the margins, never past the row's start. (It used to put the focused
+    /// card at the right edge on every move, so going back left dragged the whole row with the focus pinned at the right.)</summary>
+    public static float TrackX(float tx, int x, int w, int screenW, int margin)
+    {
+        if (tx + x + w > screenW - margin) tx = screenW - margin - (x + w);
+        if (tx + x < margin) tx = margin - x;
+        return Math.Min(0f, tx);
+    }
+
     public static int ScrollTop(int top, int index, int rows, int count)
     {
         if (index < top) top = index;
@@ -362,3 +372,117 @@ internal static class AudioOutLogic
     }
 }
 
+
+/// <summary>One painting of the screen saver's art gallery: a line of app/res/art.tsv (tools/make-art-list.py).</summary>
+internal sealed class ArtWork
+{
+    public string Museum, Title, Artist, Date, Image, Page;
+    public int Width, Height;
+}
+
+/// <summary>Screen saver rules: how long to wait, what to show, and the art gallery's list and order.</summary>
+internal static class SaverLogic
+{
+    // Idle time before the saver, in seconds, in the order Settings cycles through them; 0 is off. 15 and 30 seconds
+    // are there to try it without waiting.
+    public static readonly int[] Delays = { 0, 15, 30, 60, 300, 600, 1200 };
+
+    // SaverSec is -1 in prefs saved before it existed: those keep their minutes.
+    public static int DelaySec(int saverSec, int saverMin) => saverSec >= 0 ? saverSec : Math.Max(0, saverMin) * 60;
+
+    public static int NextDelay(int sec)
+    {
+        int i = Array.IndexOf(Delays, sec);
+        return i < 0 ? Delays[1] : Delays[(i + 1) % Delays.Length];
+    }
+
+    public static string DelayText(int sec) => sec < 60 ? sec + " s" : sec / 60 + " min";
+
+    // What the saver shows: "wallpaper", "aerials" or "art". Prefs saved before the choice existed only had the
+    // aerial videos switch.
+    public static string Show(string saverShow, bool saverVideo) =>
+        saverShow == "wallpaper" || saverShow == "aerials" || saverShow == "art" ? saverShow : saverVideo ? "aerials" : "wallpaper";
+
+    // Aerial clips, lines of app/res/aerials.tsv (tools/make-aerials-list.py): place, kind, time of day, clip URL.
+    public static List<string[]> ParseAerials(IEnumerable<string> lines) =>
+        lines.Select(l => (l ?? "").Split('\t')).Where(f => f.Length >= 4 && f[3].StartsWith("http", StringComparison.Ordinal)).ToList();
+
+    // Columns: museum, title, artist, date, width, height, image URL, page URL. Lines that do not fit are skipped.
+    /// <summary>A header an image server wants before it answers: the Art Institute of Chicago's IIIF server refuses clients that do
+    /// not name themselves (AIC-User-Agent, as its API asks); null for the others.</summary>
+    public static (string name, string value)? ArtHeader(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u)) return null;
+        bool aic = u.Host == "artic.edu" || u.Host.EndsWith(".artic.edu", StringComparison.Ordinal);
+        return aic ? ("AIC-User-Agent", "TayroSmartTV (screen saver)") : ((string, string)?)null;
+    }
+
+    public static List<ArtWork> ParseArt(IEnumerable<string> lines)
+    {
+        var list = new List<ArtWork>();
+        foreach (var line in lines)
+        {
+            var f = (line ?? "").Split('\t');
+            if (f.Length < 7 || !f[6].StartsWith("https://", StringComparison.Ordinal)) continue;
+            if (!int.TryParse(f[4], out int w) || !int.TryParse(f[5], out int h) || w <= 0 || h <= 0) continue;
+            list.Add(new ArtWork { Museum = f[0], Title = f[1], Artist = f[2], Date = f[3], Width = w, Height = h, Image = f[6], Page = f.Length > 7 ? f[7] : "" });
+        }
+        return list;
+    }
+
+    // The smallest size with the picture's proportions that covers the box: the picture fills the screen and the
+    // overflow (centred) is cut off.
+    public static (int w, int h) Cover(int w, int h, int boxW, int boxH)
+    {
+        if (w <= 0 || h <= 0) return (boxW, boxH);
+        double s = Math.Max((double)boxW / w, (double)boxH / h);
+        return (Math.Max(boxW, (int)Math.Ceiling(w * s)), Math.Max(boxH, (int)Math.Ceiling(h * s)));
+    }
+
+    // The largest size with the picture's proportions that fits in the box: the whole work shows.
+    public static (int w, int h) Fit(int w, int h, int boxW, int boxH)
+    {
+        if (w <= 0 || h <= 0) return (boxW, boxH);
+        if ((long)w * boxH >= (long)h * boxW) return (boxW, (int)Math.Round((double)h * boxW / w));
+        return ((int)Math.Round((double)w * boxH / h), boxH);
+    }
+
+    /// <summary>How the art gallery shows a work: "wall" (in a slim dark-wood frame on a lit gallery wall, the default), "mat" (a light
+    /// mat round it), "darkmat" (a charcoal one), "none" (filling the screen, cropped).</summary>
+    public static readonly string[] Frames = { "wall", "mat", "darkmat", "none" };
+    public static string Frame(string pref) => Array.IndexOf(Frames, pref) >= 0 ? pref : "wall";
+    public static string NextFrame(string pref) => Frames[(Array.IndexOf(Frames, Frame(pref)) + 1) % Frames.Length];
+
+    /// <summary>Where a work goes for a frame style: the picture's box, centred, and the width of what borders it (the wood, or the
+    /// mat's bevel). The margins are the ones chosen on a preview page: 9 % and 6 % of the screen's width round the frame on
+    /// the wall, 6 % and 4.2 % round a mat's opening. "none" covers the screen.</summary>
+    public static (int x, int y, int w, int h, int edge) ArtPlace(string frame, int w, int h, int screenW, int screenH)
+    {
+        frame = Frame(frame);
+        if (frame == "none") { var (cw, ch) = Cover(w, h, screenW, screenH); return ((screenW - cw) / 2, (screenH - ch) / 2, cw, ch, 0); }
+        bool wall = frame == "wall";
+        int edge = wall ? (int)Math.Round(screenH * 0.013) : 3;
+        int padX = (int)Math.Round(screenW * (wall ? 0.09 : 0.06)), padY = (int)Math.Round(screenW * (wall ? 0.06 : 0.042));
+        var (fw, fh) = Fit(w, h, screenW - 2 * (padX + edge), screenH - 2 * (padY + edge));
+        return ((screenW - fw) / 2, (screenH - fh) / 2, fw, fh, edge);
+    }
+
+    // The gallery's pictures are a few MB each: the cache keeps the newest `keep` of them, never one in use.
+    public static List<string> ArtToDrop(IEnumerable<(string name, DateTime written)> files, int keep, ICollection<string> inUse)
+    {
+        return files.Where(f => f.name.StartsWith("art-", StringComparison.Ordinal))
+            .OrderByDescending(f => f.written).ThenBy(f => f.name, StringComparer.Ordinal)
+            .Skip(keep).Select(f => f.name).Where(n => inUse == null || !inUse.Contains(n)).ToList();
+    }
+
+    // The order of the gallery: every work once in a shuffled round, then another round. A new round never starts with
+    // the work that ended the last one.
+    public static void ExtendDeck(List<int> deck, int count, Random rng)
+    {
+        if (count <= 0) return;
+        var more = Enumerable.Range(0, count).ToList();
+        for (int i = count - 1; i > 0; i--) { int j = rng.Next(i + 1); (more[i], more[j]) = (more[j], more[i]); }
+        if (deck.Count > 0 && count > 1 && more[0] == deck[deck.Count - 1]) (more[0], more[1]) = (more[1], more[0]);
+        deck.AddRange(more);
+    }
+}

@@ -111,7 +111,7 @@ public sealed partial class TayroSmartTV
         rowsLayer.PositionY = RowsTop() - ClipY;
         shelf.PositionY = 0;
         rowsDim.Opacity = 0;
-        foreach (var r in rows) { r.Track.PositionX = 0; r.Holder.Opacity = 1; }
+        foreach (var r in rows) { r.Track.PositionX = 0; r.ScrollX = 0; r.Holder.Opacity = 1; }
         TitleFocus(-1);
     }
 
@@ -132,6 +132,7 @@ public sealed partial class TayroSmartTV
                 foreach (var r in rows)
                 {
                     if (r.Track.PositionX != 0) anim.AnimateTo(r.Track, "PositionX", 0f);     // rows back to their start
+                    r.ScrollX = 0;
                     if (r.Holder.Opacity < 0.99f) anim.AnimateTo(r.Holder, "Opacity", 1f);
                 }
                 anim.Play();
@@ -175,7 +176,10 @@ public sealed partial class TayroSmartTV
     }
 
     List<(string, string, Action, bool)> MenuInputs() => Inputs.Select(i =>
-        (i.port == i.name ? i.name : i.name + "  ·  " + i.port, i.source == 0 ? "tv" : "inputs", (Action)(() => { CloseSide(false); LaunchTvViewer(i.source, i.name); }), false)).ToList();
+        (i.port == i.name ? i.name : i.name + "  ·  " + i.port, i.source == 0 ? "tv" : "inputs", (Action)(() => { CloseSide(false); LaunchTvViewer(i.source, i.name); }), false))
+        // USB drives plugged in now, after the inputs (as Samsung's Source list puts them).
+        .Concat(UsbDrivesNow().Select(u => (u.label == UsbSources.DefaultLabel ? u.label : u.label + "  ·  USB", "inputs",
+            (Action)(() => { CloseSide(false); OpenUsbDrive(u.label, u.path); }), false))).ToList();
 
     void ShowMenuPage(string title, List<(string, string, Action, bool)> items, int focus)
     {

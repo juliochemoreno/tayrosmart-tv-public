@@ -15,6 +15,11 @@ using Timer = Tizen.NUI.Timer;
 
 public sealed partial class TayroSmartTV
 {
+    // Video apps pause under the bar, and YouTube's picture goes black (checked on the TV with enlightenment_info,
+    // 2026-12-18). Home reaches us as a launch from Vetro's custom launcher, so the TV treats it as an app switch and
+    // iconifies the app in front as fully obscured, even with our window declared see-through. Vetro's own dock avoids it
+    // with a separate notification-level window the size of the bar that never switches apps. A Vetro that hands Home over
+    // lets us do the same (FloatBar.cs); this path stays for one that launches us.
     bool overlayOn, overlayArmed;       // armed by a pause: only a return from another app can open the bar
     // The window is transparent (the TV picture shows through it), and a transparent window does not cover the app under
     // it: the TV kept that app "visible", so it went on playing behind Home and had to be closed (2026-12-18). Declared
@@ -35,6 +40,7 @@ public sealed partial class TayroSmartTV
     int overlayAt;
     string overlayApp;
     View overlayBar, overlayTrack;
+    Window overlayBarWin;
     TextLabel overlayName;
     Timer overlayHideTimer;
 
@@ -60,6 +66,8 @@ public sealed partial class TayroSmartTV
     {
         if (overlayOn)
         {
+            // The floating bar opens without a launch, so a launch request now is Vetro launching us: the full Home.
+            if (barInFloat && why == "home") { LeaveOverlay("home"); return false; }
             // The same Home press arrives twice (resume, then the launch request): only a later one is "Home again".
             if (why == "resume" || Environment.TickCount - overlayAt < 1500) return true;
             LeaveOverlay("home");
@@ -69,13 +77,10 @@ public sealed partial class TayroSmartTV
         // resumes us too, and opening the bar there sent Back into a loop (2026-12-18: back, relaunch, resume, bar again).
         // Not while our own Home or Settings is on screen (weAreInFront): there Home means "back to the start of Home".
         if (why != "home" || !overlayArmed || weAreInFront || !uiReady || !HomeBarOn) return false;
+        // Home again over the floating bar: Vetro launches us for the full Home (FloatBar.cs).
+        if (Environment.TickCount - fullHomeAskedAt < 5000) { fullHomeAskedAt = -100000; return false; }
         overlayArmed = false;
-        string fs = null; IntPtr p = vconf_get_str("memory/appfw/current_fullscreen_appid");
-        if (p != IntPtr.Zero) { try { fs = Marshal.PtrToStringAnsi(p); } finally { free(p); } }
-        // The app behind is the full-screen app: we are started over it and it stays "full screen" (seen 2026-12-18; the
-        // "previous app" named the one before it, so choosing that app's tile only hid the bar).
-        string prev = PreviousApp();
-        string behind = RealApp(fs) ? fs : prev;
+        string behind = AppBehind(out string fs, out string prev);
         if (!RealApp(behind)) { Log("overlay-skip", new { why, fs, prev }); return false; }
         overlayOn = true; overlayAt = Environment.TickCount; overlayApp = behind;
         Window.Default.BackgroundColor = new Color(0, 0, 0, 0);
@@ -95,6 +100,17 @@ public sealed partial class TayroSmartTV
         return true;
     }
 
+    // The app the bar goes over: the full-screen app (launched by Home we start over it and it stays "full screen", seen
+    // 2026-12-18; the "previous app" named the one before it, so choosing that app's tile only hid the bar), else the previous app.
+    string AppBehind() => AppBehind(out _, out _);
+    string AppBehind(out string fs, out string prev)
+    {
+        fs = null; IntPtr p = vconf_get_str("memory/appfw/current_fullscreen_appid");
+        if (p != IntPtr.Zero) { try { fs = Marshal.PtrToStringAnsi(p); } finally { free(p); } }
+        prev = PreviousApp();
+        return RealApp(fs) ? fs : prev;
+    }
+
     void LeaveOverlay(string how)
     {
         overlayOn = false;
@@ -102,6 +118,14 @@ public sealed partial class TayroSmartTV
         overlayBar?.Hide();
         Log("overlay-leave", new { how, app = overlayApp, ms = Environment.TickCount - overlayAt });
         overlayArmed = false;
+        if (barInFloat)
+        {
+            // The bar was in its own window over the app (FloatBar.cs): our main window never moved, so there is nothing to undo.
+            // Back and the time running out leave the app in front; the next Home is handed to us again.
+            HideFloatBar();
+            if (how == "back") overlayArmed = true;
+            return;
+        }
         // Back: the app is still there under us, so our window just steps aside. (Launching the app again restarted its splash
         // and brought us back to the front.) The Home key shows and raises the window again (BackToHome).
         if (how == "back") { overlayArmed = true; try { Window.Default.Hide(); } catch (Exception ex) { Log("overlay-back-error", new { ex.Message }); } return; }
@@ -138,8 +162,16 @@ public sealed partial class TayroSmartTV
             overlayTrack = new View { Position2D = new Position2D(0, 0), Size2D = new Size2D(AppsClipW, BarTile + 40) };
             clip.Add(overlayTrack);
             overlayBar.Add(clip);
-            Window.Default.Add(overlayBar);
         }
+        // The same bar goes in the floating window (its own coordinates start at the bar) or at the bottom of ours.
+        var win = barInFloat ? floatWin : Window.Default;
+        if (overlayBarWin != win)
+        {
+            overlayBar.Unparent();
+            win.Add(overlayBar);
+            overlayBarWin = win;
+        }
+        overlayBar.Position2D = new Position2D(0, barInFloat ? 0 : ScreenH - BarH);
         foreach (var s in barSlots) { s.Card.Unparent(); s.Card.Dispose(); }
         barSlots.Clear();
         overlayTrack.Position2D = new Position2D(0, 0);
@@ -172,14 +204,20 @@ public sealed partial class TayroSmartTV
         card.PivotPoint = new Position(.5f, .5f, .5f); card.PositionUsesPivotPoint = false;
         card.Add(new View { Size2D = new Size2D(S, S), Background = Gradient(a.From ?? "#232a36", a.To ?? "#2f3847", R) });
         string ownIcon = LookIcon(a.Id) ?? (a.OwnIconSquare ? OwnIcon(a.Id) : null);
-        if (a.Logo != null && ownIcon == null)
+        if (IsVetroInput(a.Id) && ownIcon == null)
+        {
+            card.Add(new ImageView { ResourceUrl = root + "icons/inputs-light.svg", Position2D = new Position2D((S - 40) / 2, 18), Size2D = new Size2D(40, 40) });
+            var il = Label(a.Label, 6, 64, S - 12, 32, 17, Text, UiFont, "semiBold"); il.HorizontalAlignment = HorizontalAlignment.Center;
+            card.Add(il);
+        }
+        else if (a.Logo != null && ownIcon == null)
         {
             string file = a.Logo.Contains(".") ? a.Logo : a.Logo + ".svg";
             card.Add(new ImageView { ResourceUrl = root + "tiles/" + file, Position2D = new Position2D(12, 12), Size2D = new Size2D(S - 24, S - 24), FittingMode = FittingModeType.ShrinkToFit });
         }
         else if ((ownIcon ?? a.Icon) != null && File.Exists(ownIcon ?? a.Icon))
         {
-            bool glyph = LookGlyph("app:" + a.Id) && LookIcon(a.Id) != null;
+            bool glyph = LookGlyph(LookKey(a.Id)) && LookIcon(a.Id) != null;
             int side = glyph ? 68 : S;
             card.Add(new ImageView { ResourceUrl = ownIcon ?? a.Icon, Position2D = new Position2D((S - side) / 2, (S - side) / 2), Size2D = new Size2D(side, side), FittingMode = glyph ? FittingModeType.ShrinkToFit : FittingModeType.ScaleToFill, CornerRadius = new Vector4(R, R, R, R) });
         }
@@ -266,8 +304,9 @@ public sealed partial class TayroSmartTV
         switch (k)
         {
             case "XF86Back": case "Escape": LeaveOverlay("back"); break;
-            case "Left": FocusBar(barIndex - 1); break;
-            case "Right": FocusBar(barIndex + 1); break;
+            // The bar goes round, as the Home's apps row: Left on the first app lands on the last, Right on the last on the first.
+            case "Left": if (barSlots.Count > 1) FocusBar(barIndex <= 0 ? barSlots.Count - 1 : barIndex - 1); break;
+            case "Right": if (barSlots.Count > 1) FocusBar(barIndex >= barSlots.Count - 1 ? 0 : barIndex + 1); break;
             case "Return": case "KP_Enter":
                 if (barIndex >= 0 && barIndex < barSlots.Count) barSlots[barIndex].Open?.Invoke();
                 break;

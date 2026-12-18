@@ -18,8 +18,10 @@
     <Compile Include="VetroClient.cs"/>
     <Compile Include="AudioOut.cs"/>
     <Compile Include="TayroSmartTV.Overlay.cs"/>
+    <Compile Include="TayroSmartTV.FloatBar.cs"/>
     <Compile Include="NumberEntry.cs"/>
     <Compile Include="GuideReply.cs"/>
+    <Compile Include="UsbSources.cs"/>
     <Compile Include="TayroSmartTV.Guide.cs"/>
     <Compile Include="TayroSmartTV.GuideGrid.cs"/>
     <Compile Include="TayroSmartTV.Running.cs"/>

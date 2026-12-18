@@ -120,7 +120,11 @@ public sealed partial class TayroSmartTV
     // Automatic version (idea from APL Launcher's IdleApps.cs): an app of the Apps list that has stayed in the background
     // for Prefs.IdleAppsMin minutes is closed with the same rules and privilege as the manual button. The clock restarts
     // whenever the app is seen in front or gone. Runs once a minute; never touches the foreground app or this launcher.
+    // It cannot tell whether an app is playing sound, so music left on in the background was cut after ten minutes.
+    // Vetro's extra performance mode does the same job and skips any app playing sound (it reads the TV's audio streams
+    // as root), so while that mode is on this one stands aside; it runs only when Vetro does not answer or the mode is off.
     readonly Dictionary<string, int> idleSince = new Dictionary<string, int>();
+    bool? idleByVetro;
 
     void StartIdleAppWatch()
     {
@@ -133,6 +137,10 @@ public sealed partial class TayroSmartTV
     {
         try
         {
+            var perf = await Vetro.Performance();
+            bool byVetro = perf?.On == true;
+            if (idleByVetro != byVetro) { idleByVetro = byVetro; Log("idle-apps-owner", new { vetro = byVetro, vetroMin = perf?.IdleMinutes, reachable = perf != null }); }
+            if (byVetro) { idleSince.Clear(); return; }
             var term = typeof(ApplicationManager).GetMethod("TerminateBackgroundApplication", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
             if (term == null) return;
             var running = await ApplicationManager.GetRunningApplicationsAsync();
@@ -372,7 +380,7 @@ public sealed partial class TayroSmartTV
     // ---------- Apps row (installed apps with brand gradients and vector/bitmap logos from res/)
 
     public sealed class RecentCard { public string Title { get; set; } public string Sub { get; set; } public string ImageUrl { get; set; } public string App { get; set; } public string ActionType { get; set; } public string Action { get; set; } }
-    sealed class Prefs { public bool Content { get; set; } = true; public List<string> HiddenRows { get; set; } = new List<string>(); public List<string> RowOrder { get; set; } = new List<string>(); public bool Clock12 { get; set; } public string Wallpaper { get; set; } = "rotate"; public string Layout { get; set; } = "cartelera"; public string Theme { get; set; } = "purple"; public List<string> FavChannels { get; set; } = new List<string>(); public bool TvOpenFull { get; set; } public bool AppsBar { get; set; } public bool HomeBar { get; set; } public string VetroOrderSeen { get; set; } public string VetroClockSeen { get; set; } public int FullScreenVisits { get; set; } public string ChannelFilter { get; set; } = "all"; public bool HomeTvVideo { get; set; } public int RadioSleepMin { get; set; } public int SaverMin { get; set; } = 10; public bool SaverVideo { get; set; } = true; public int IdleAppsMin { get; set; } = 10; public bool LiveShelf { get; set; } = true; public List<RecentCard> Recent { get; set; } = new List<RecentCard>();
+    sealed class Prefs { public bool Content { get; set; } = true; public List<string> HiddenRows { get; set; } = new List<string>(); public List<string> RowOrder { get; set; } = new List<string>(); public bool Clock12 { get; set; } public string Wallpaper { get; set; } = "rotate"; public string Layout { get; set; } = "cartelera"; public string Theme { get; set; } = "purple"; public List<string> FavChannels { get; set; } = new List<string>(); public bool TvOpenFull { get; set; } public bool AppsBar { get; set; } public bool HomeBar { get; set; } public string VetroOrderSeen { get; set; } public string VetroClockSeen { get; set; } public int FullScreenVisits { get; set; } public string ChannelFilter { get; set; } = "all"; public bool HomeTvVideo { get; set; } public int RadioSleepMin { get; set; } public int SaverMin { get; set; } = 10; public int SaverSec { get; set; } = -1; public bool SaverVideo { get; set; } = true; public string SaverShow { get; set; } public string SaverFrame { get; set; } public int IdleAppsMin { get; set; } = 10; public bool LiveShelf { get; set; } = true; public List<RecentCard> Recent { get; set; } = new List<RecentCard>();
         public string City { get; set; } = "Santa Marta"; public double Lat { get; set; } = 11.24; public double Lon { get; set; } = -74.2; public bool AutoCity { get; set; } = true; public bool Fahrenheit { get; set; } }
     Prefs prefs = new Prefs();
     string PrefsFile => Path.Combine(Application.Current.DirectoryInfo.Data, "prefs.json");
@@ -470,7 +478,7 @@ public sealed partial class TayroSmartTV
         var a = new Motion(180) { DefaultAlphaFunction = EaseOut() };
         a.AnimateTo(focused.Card, "Scale", new Vector3(1.18f, 1.18f, 1));
         a.Play();
-        appName.Text = L.MoveAppHint;
+        appName.Text = FromVetroRow(focused.Key) ? L.MoveTileHint : L.MoveAppHint;
         appName.PositionX = focused.X - AppNamePad;
         Log("move-start", new { focused.Key });
     }
@@ -485,7 +493,7 @@ public sealed partial class TayroSmartTV
         int xa = items[itemIndex].X; items[itemIndex].X = it.X; it.X = xa;
         var a = new Motion(200) { DefaultAlphaFunction = EaseOut() };
         foreach (var m in new[] { items[itemIndex], it }) a.AnimateTo(m.Card, "PositionX", (float)(m.X + m.W / 2));
-        float tx = Math.Min(0, ScreenW - Left - (it.X + it.W));
+        float tx = rows[0].ScrollX = LauncherLogic.TrackX(rows[0].ScrollX, it.X, it.W, ScreenW, Left);
         a.AnimateTo(rows[0].Track, "PositionX", tx);
         a.Play();
         itemIndex = to;
@@ -554,7 +562,7 @@ public sealed partial class TayroSmartTV
     // Down while moving a tile takes it out of the row.
     void RemoveMovingFromRow()
     {
-        if (!moving || focused == null || focused.Key == TvTileId) return;
+        if (!moving || focused == null || focused.Key == TvTileId || FromVetroRow(focused.Key)) return;      // Vetro's tiles and inputs are taken out in Vetro
         string key = focused.Key, title = focused.Title;
         EndMove();
         ToggleRowApp(key, title, null);
@@ -618,7 +626,7 @@ public sealed partial class TayroSmartTV
         const int TH = 110;
         // Apps sorted alphabetically; custom saved order takes precedence.
         var cmp = L.Culture.CompareInfo;
-        // Inputs (Fire TV, antenna) are not tiles here: they live under the Inputs icon at the top.
+        // Inputs (Fire TV, antenna) live under the Inputs icon at the top; the ones the owner pinned to Vetro's row also join it below.
         var shown = apps.Where(a => a.Id != "" && InstalledFast(a.Id)).ToList();
         if (shown.Any(a => a.Id == "9Ur5IzDKqV.TizenYouTube"))
             shown.RemoveAll(a => a.Id == "com.samsung.tv.cobalt-yt");
@@ -648,6 +656,12 @@ public sealed partial class TayroSmartTV
             try { File.Delete(OrderFile); } catch { }
             Log("vetro-order", new { n = vetroOrder.Count });
         }
+        // Vetro's custom tiles (dashboard > Launcher > Tiles) that are in its row: OK hands the press to Vetro, which runs what the tile
+        // does. They join at the end, as in Vetro, until its order places them; they are made, renamed and taken out in Vetro.
+        abc.AddRange(vetroTiles.Select(t => new AppDef { Id = "tile:" + t.id, Label = t.label, From = "#2b313c", To = "#4a5262",
+            Word = t.label.Substring(0, Math.Min(2, t.label.Length)).ToUpperInvariant() }));
+        // The inputs the owner pinned to Vetro's row (its Sources page): OK switches to them, as in the Inputs menu.
+        abc.AddRange(vetroRowInputs.Select(i => new AppDef { Id = "source:" + i.source, Label = i.label, Source = i.source, From = "#2b313c", To = "#4a5262" }));
         abc = LauncherLogic.OrderLike(abc, vetroOrder, KeyOf);
         var saved = ReadOrder();
         var ordered = saved.Count == 0 ? abc : abc.Where(a => saved.Contains(KeyOf(a))).OrderBy(a => saved.IndexOf(KeyOf(a))).Concat(abc.Where(a => !saved.Contains(KeyOf(a)))).ToList();
@@ -697,6 +711,13 @@ public sealed partial class TayroSmartTV
             card.PivotPoint = new Position(.5f, .5f, .5f); card.PositionUsesPivotPoint = true; card.Position = new Position(x + TW / 2, TH / 2, 0);
             string ownIcon = LookIcon(a.Id) ?? (bar && a.OwnIconSquare ? OwnIcon(a.Id) : null);      // see FillAppsGrid
             if (a.Id == TvTileId) { tvTile = card; RefreshTvTile(); }
+            else if (IsVetroInput(a.Id) && ownIcon == null)
+            {
+                // A pinned input without a picture of its own: the Inputs icon over its name, like the All apps tile.
+                card.Add(new ImageView { ResourceUrl = root + "icons/inputs-light.svg", Position2D = new Position2D((TW - 40) / 2, 18), Size2D = new Size2D(40, 40) });
+                var il = Label(a.Label, 6, 64, TW - 12, 32, bar ? 17 : 21, Text, UiFont, "semiBold"); il.HorizontalAlignment = HorizontalAlignment.Center;
+                card.Add(il);
+            }
             else if (a.Logo != null && ownIcon == null)
             {
                 float py = a.Pad != null ? a.Pad[0] : 26f, px = a.Pad != null ? a.Pad[1] : 22f;
@@ -707,7 +728,7 @@ public sealed partial class TayroSmartTV
             else if ((ownIcon ?? a.Icon) != null && File.Exists(ownIcon ?? a.Icon))
             {
                 // In the bar the app's own icon is the whole tile, like Vetro's; on a card it sits in the middle.
-                bool glyph = LookGlyph("app:" + a.Id) && LookIcon(a.Id) != null;      // a white shape from Vetro's library: inset on the tile's colour
+                bool glyph = LookGlyph(LookKey(a.Id)) && LookIcon(a.Id) != null;      // a white shape from Vetro's library: inset on the tile's colour
                 bool whole = bar && !glyph;
                 int side = glyph ? 68 : bar ? TH : 84;
                 card.Add(new ImageView { ResourceUrl = ownIcon ?? a.Icon, Position2D = new Position2D((TW - side) / 2, (TH - side) / 2), Size2D = new Size2D(side, side), FittingMode = whole ? FittingModeType.ScaleToFill : FittingModeType.ShrinkToFit, DesiredWidth = side, DesiredHeight = side, CornerRadius = whole ? new Vector4(R, R, R, R) : new Vector4(0, 0, 0, 0) });
@@ -720,7 +741,7 @@ public sealed partial class TayroSmartTV
                 card.Add(new View { Position2D = new Position2D(TW - 24, 12), Size2D = new Size2D(12, 12), CornerRadius = new Vector4(6, 6, 6, 6), BackgroundColor = new Color(1, 1, 1, 0.45f) });
             }
             row.Track.Add(card);
-            if (a.Id != TvTileId)
+            if (a.Id != TvTileId && !FromVetroRow(a.Id))
             {
                 // Shown while the app is open (see RefreshRunningDots).
                 var dot = new View { Size2D = new Size2D(24, 4), CornerRadius = new Vector4(2, 2, 2, 2), BackgroundColor = new Color(1, 1, 1, 0.75f) };
@@ -729,8 +750,10 @@ public sealed partial class TayroSmartTV
                 rowDots[a.Id] = dot;
             }
             var def = a;
-            rowDefs[KeyOf(a)] = a;      // the Home bar over an app draws the same apps (TayroSmartTV.Overlay.cs)
-            row.Items.Add(new Item { Key = KeyOf(a), Card = card, Title = LookName(a.Id) ?? a.Label, Sub = a.Source >= 0 ? (a.Source == 0 ? L.AntennaSub : L.Hdmi1Sub) : "", X = x, W = TW, Open = a.Id == TvTileId ? (Action)OpenTvFromTile : () => OpenApp(def) });
+            // The Home bar over an app draws the same apps (TayroSmartTV.Overlay.cs). Not Vetro's tiles: opening from the bar closes the
+            // app behind, and a tile may only turn the volume up or the lights off.
+            if (!IsVetroTile(a.Id)) rowDefs[KeyOf(a)] = a;
+            row.Items.Add(new Item { Key = KeyOf(a), Card = card, Title = LookName(a.Id) ?? a.Label, Sub = a.Source >= 0 && !IsVetroInput(a.Id) ? (a.Source == 0 ? L.AntennaSub : L.Hdmi1Sub) : "", X = x, W = TW, Open = a.Id == TvTileId ? (Action)OpenTvFromTile : IsVetroTile(a.Id) ? () => PressVetroTile(def) : () => OpenApp(def) });
             x += TW + Gap;
         }
         // Last tile opens the full Apps page.

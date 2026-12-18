@@ -34,6 +34,18 @@ public sealed partial class TayroSmartTV
         catch (Exception e) { Log("open-error", new { a.Label, e = e.Message }); }
     }
 
+    // One of Vetro's custom tiles: Vetro runs what it does (keys such as an HDMI input, apps, MQTT messages). When Vetro does not take
+    // the press, the tile's name under it says so until the focus moves.
+    async void PressVetroTile(AppDef a)
+    {
+        string id = a.Id.Substring("tile:".Length);
+        Log("vetro-tile", new { id });
+        bool ok = false;
+        try { ok = await Vetro.PressTile(id); } catch (Exception ex) { Log("vetro-tile-ex", new { id, ex.Message }); }
+        Log("vetro-tile-answer", new { id, ok, err = ok ? null : Vetro.LastError });
+        if (!ok && focused != null && focused.Key == a.Id && rowIndex == 0 && appName != null) appName.Text = L.CardUnavailable;
+    }
+
     static string lastLaunched;
     static int lastSource = -1;      // 0 = antenna; HDMI inputs also use tv-viewer with their own source ID
     static bool inViewer;

@@ -12,6 +12,7 @@
     <Compile Include="../../app/VetroClient.cs" Link="VetroClient.cs"/>
     <Compile Include="../../app/NumberEntry.cs" Link="NumberEntry.cs"/>
     <Compile Include="../../app/GuideReply.cs" Link="GuideReply.cs"/>
+    <Compile Include="../../app/UsbSources.cs" Link="UsbSources.cs"/>
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0"/>

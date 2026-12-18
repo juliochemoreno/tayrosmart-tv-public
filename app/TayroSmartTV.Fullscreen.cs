@@ -901,23 +901,29 @@ public sealed partial class TayroSmartTV
 
     void StartSaverWatch()
     {
-        var t = Keep(new Timer(20000));
+        var t = Keep(new Timer(5000));
         t.Tick += (o, e) =>
         {
-            if (saverOn || prefs.SaverMin <= 0 || paused || splash != null || tvFull || heroVideo || moving || weatherOpen) return true;
+            int delay = SaverDelay();
+            if (saverOn || delay <= 0 || paused || splash != null || tvFull || heroVideo || moving || weatherOpen) return true;
             if (setIndex >= 0 || inputIndex >= 0 || sideIndex >= 0 || kbIndex >= 0 || (settingsPage != null && settingsPage.Visibility) || (tvPage != null && tvPage.Visibility)) return true;
-            if (Environment.TickCount - lastInputAt >= prefs.SaverMin * 60000) ShowSaver();
+            if (Environment.TickCount - lastInputAt >= delay * 1000) ShowSaver();
             return true;
         };
         t.Start();
     }
 
+    int SaverDelay() => SaverLogic.DelaySec(prefs.SaverSec, prefs.SaverMin);
+    string SaverShowMode() => SaverLogic.Show(prefs.SaverShow, prefs.SaverVideo);
+
     void ShowSaver()
     {
         saverOn = true;
         BuildAmbient(null);
-        Log("saver-on", new { min = prefs.SaverMin });
-        if (prefs.SaverVideo) StartSaverVideo();
+        string show = SaverShowMode();
+        Log("saver-on", new { sec = SaverDelay(), show });
+        if (show == "aerials") StartSaverVideo();
+        else if (show == "art") StartSaverArt();
     }
 
     void HideSaver()
@@ -926,6 +932,7 @@ public sealed partial class TayroSmartTV
         saverOn = false;
         lastInputAt = Environment.TickCount;
         StopSaverVideo();
+        StopSaverArt();
         StopEq(radioBars);
         radioView?.Hide();
     }
@@ -945,23 +952,31 @@ public sealed partial class TayroSmartTV
     {
         if (aerials != null) return aerials;
         aerials = new List<string[]>();
-        try
-        {
-            foreach (var line in File.ReadAllLines(root + "aerials.tsv"))
-            {
-                var f = line.Split('\t');
-                if (f.Length >= 5 && f[3].StartsWith("http")) aerials.Add(f);
-            }
-        }
+        try { aerials = SaverLogic.ParseAerials(File.ReadAllLines(root + "aerials.tsv")); }
         catch (Exception ex) { Log("aerials-error", new { ex.Message }); }
         return aerials;
     }
 
-    void StartSaverVideo()
+    // Apple's newer clips (sylvan.apple.com) moved to HTTPS under Apple's own certificate authority, which this TV does
+    // not trust (2026-12-18): the player showed nothing and the saver went black once the wallpaper faded out. The list
+    // now holds Apple's first set, still served over HTTP (tools/make-aerials-list.py). The first byte of one clip is
+    // still asked for first, and the video starts only if that works; otherwise the wallpaper stays.
+    async void StartSaverVideo()
     {
+        if (LoadAerials().Count == 0 || radioView == null || saverWall == null) return;
         try
         {
-            if (LoadAerials().Count == 0 || radioView == null || saverWall == null) return;
+            using (var req = new HttpRequestMessage(HttpMethod.Get, aerials[aerialRng.Next(aerials.Count)][3]))
+            {
+                req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 0);
+                using (var res = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead))
+                    if (!res.IsSuccessStatusCode) throw new HttpRequestException("HTTP " + (int)res.StatusCode);
+            }
+        }
+        catch (Exception ex) { Log("saver-video-unreachable", new { ex.Message, inner = ex.InnerException?.Message }); return; }
+        if (!saverOn || saverVideo != null || radioView == null || saverWall == null) return;
+        try
+        {
             saverClipFails = 0;
             saverVideo = new VideoView { Size2D = new Size2D(ScreenW, ScreenH), Underlay = true, Looping = false, Muted = true };
             saverVideo.BackgroundColor = new Color(0, 0, 0, 0);
@@ -1022,6 +1037,168 @@ public sealed partial class TayroSmartTV
         if (saverWall != null) saverWall.Opacity = 1f;
         if (radioView != null) radioView.BackgroundColor = Bg;
         stage.Opacity = 1f; SetOpaque(true);
+    }
+
+    // ----- Art gallery: the TV as a framed picture. Public-domain paintings listed in res/art.tsv (the Cleveland Museum of Art,
+    // tools/make-art-list.py) and res/art-famous.tsv (well-known works from The Met and the Art Institute of Chicago, picked by
+    // hand), all landscape, with nothing over them: no clock, no date, no caption. Each hangs in a slim wooden
+    // frame on a lit gallery wall, or sits in a light or dark mat, or fills the screen (Settings > Screen saver > Frame;
+    // SaverLogic.ArtPlace). One every five minutes, in a shuffled order, with a slow cross-fade; the wall stays. Each picture (a few MB) is fetched once into the image
+    // cache, the next one while the current one shows, and only the newest ArtKeep stay. Until the first picture is
+    // ready the wallpaper shows; if none can be fetched, the usual clock screen comes back.
+    const int ArtEveryMs = 5 * 60000, ArtKeep = 20;
+    List<ArtWork> artWorks;
+    readonly List<int> artDeck = new List<int>();
+    int artPos;
+    View artLayer, artFrame, artPrev;
+    string artStyle;
+    Timer artTimer;
+    Animation artFade;
+
+    List<ArtWork> LoadArt()
+    {
+        if (artWorks != null) return artWorks;
+        try
+        {
+            var lines = File.ReadAllLines(root + "art.tsv").AsEnumerable();
+            if (File.Exists(root + "art-famous.tsv")) lines = lines.Concat(File.ReadAllLines(root + "art-famous.tsv"));
+            artWorks = SaverLogic.ParseArt(lines);
+        }
+        catch (Exception ex) { artWorks = new List<ArtWork>(); Log("art-list-error", new { ex.Message }); }
+        return artWorks;
+    }
+
+    ArtWork ArtAt(int pos)
+    {
+        while (artDeck.Count <= pos) SaverLogic.ExtendDeck(artDeck, artWorks.Count, aerialRng);
+        return artWorks[artDeck[pos]];
+    }
+
+    static string ArtName(ArtWork a) => "art-" + LauncherLogic.Hash(a.Image) + ".jpg";
+
+    async Task<string> ArtFile(ArtWork a)
+    {
+        string path = Path.Combine(cacheDir, ArtName(a));
+        if (File.Exists(path)) return path;
+        try
+        {
+            byte[] bytes;
+            using (var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, a.Image))
+            {
+                var header = SaverLogic.ArtHeader(a.Image);
+                if (header != null) req.Headers.TryAddWithoutValidation(header.Value.name, header.Value.value);
+                using (var resp = await http.SendAsync(req))
+                {
+                    resp.EnsureSuccessStatusCode();
+                    bytes = await resp.Content.ReadAsByteArrayAsync();
+                }
+            }
+            var keep = new HashSet<string> { ArtName(a) };
+            if (artPos > 0) keep.Add(ArtName(ArtAt(artPos - 1)));
+            var dir = cacheDir;
+            await Task.Run(() =>
+            {
+                LauncherLogic.WriteBytesAtomic(path, bytes);
+                var files = new System.IO.DirectoryInfo(dir).GetFiles("art-*").Select(f => (f.Name, f.LastWriteTimeUtc));
+                foreach (var name in SaverLogic.ArtToDrop(files, ArtKeep, keep)) try { File.Delete(Path.Combine(dir, name)); } catch { }
+            });
+            return path;
+        }
+        catch (Exception ex) { Log("art-download-error", new { a.Title, ex.Message }); return null; }
+    }
+
+    void StartSaverArt()
+    {
+        if (LoadArt().Count == 0 || radioView == null || artLayer != null) return;
+        if (radioText != null) radioText.Opacity = 0f;
+        artStyle = SaverLogic.Frame(prefs.SaverFrame);
+        artLayer = new View { Size2D = new Size2D(ScreenW, ScreenH), Opacity = 0f };
+        if (artStyle == "wall")
+        {
+            // Lit from above: a warm grey wall, brighter at the top centre and darker toward the floor and the sides.
+            var g = new GradientVisual { Center = new Vector2(0f, -0.6f), Radius = 0.95f,
+                StopOffset = new PropertyArray().Add(new PropertyValue(0f)).Add(new PropertyValue(0.55f)).Add(new PropertyValue(1f)),
+                StopColor = new PropertyArray().Add(new PropertyValue(Hex("#4a443d"))).Add(new PropertyValue(Hex("#25221f"))).Add(new PropertyValue(Hex("#161412"))) };
+            artLayer.Background = g.OutputVisualMap;
+        }
+        else artLayer.BackgroundColor = artStyle == "mat" ? Hex("#ebe6dc") : artStyle == "darkmat" ? Hex("#24211e") : new Color(0, 0, 0, 1);
+        radioView.Add(artLayer);
+        ShowNextArt();
+    }
+
+    async void ShowNextArt()
+    {
+        var layer = artLayer;
+        if (layer == null || !saverOn) return;
+        ArtWork a = null;
+        string path = null;
+        for (int tries = 0; path == null && tries < 3; tries++)
+        {
+            a = ArtAt(artPos++);
+            path = await ArtFile(a);
+            if (artLayer != layer || !saverOn) return;
+        }
+        if (path != null)
+        {
+            if (artPrev != null) { layer.Remove(artPrev); artPrev.Dispose(); }
+            artPrev = artFrame;
+            artFrame = ArtPiece(a, path);
+            layer.Add(artFrame);
+            artFade?.Stop();
+            artFade = new Animation(2500) { DefaultAlphaFunction = new AlphaFunction(AlphaFunction.BuiltinFunctions.EaseInOutSine) };
+            if (layer.Opacity < 1f) artFade.AnimateTo(layer, "Opacity", 1f);
+            artFade.AnimateTo(artFrame, "Opacity", 1f);
+            if (artPrev != null) artFade.AnimateTo(artPrev, "Opacity", 0f);
+            artFade.Play();
+            Log("saver-art", new { a.Title, a.Artist, frame = artStyle });
+            _ = ArtFile(ArtAt(artPos));     // the next one, ready for its turn
+        }
+        else if (artFrame == null && radioText != null) radioText.Opacity = 1f;
+        var t = Keep(new Timer(ArtEveryMs));
+        if (artTimer != null) Drop(artTimer);
+        artTimer = t;
+        t.Tick += (o, e) => { Drop(t); if (artTimer == t) artTimer = null; ShowNextArt(); return false; };
+        t.Start();
+    }
+
+    // One work as it hangs: the frame or the mat's bevel, the picture, and for a mat the shade its edge casts on the picture.
+    View ArtPiece(ArtWork a, string path)
+    {
+        var (x, y, w, h, edge) = SaverLogic.ArtPlace(artStyle, a.Width, a.Height, ScreenW, ScreenH);
+        var piece = new View { Size2D = new Size2D(ScreenW, ScreenH), Opacity = 0f };
+        if (artStyle == "wall")
+            piece.Add(new View { Position2D = new Position2D(x - edge, y - edge), Size2D = new Size2D(w + 2 * edge, h + 2 * edge), BackgroundColor = Hex("#2b1d12"),
+                BorderlineWidth = 2, BorderlineColor = Hex("#5a4230"), BoxShadow = new Shadow(56, new Color(0, 0, 0, 0.65f), new Vector2(0, 28)) });
+        else if (edge > 0)
+            piece.Add(new View { Position2D = new Position2D(x - edge, y - edge), Size2D = new Size2D(w + 2 * edge, h + 2 * edge), BackgroundColor = artStyle == "mat" ? Hex("#faf8f3") : Hex("#3a3631") });
+        // Decoded at the size it is shown, not the file's few thousand pixels.
+        piece.Add(new ImageView { ResourceUrl = path, Position2D = new Position2D(x, y), Size2D = new Size2D(w, h), DesiredWidth = w, DesiredHeight = h });
+        if (artStyle == "mat" || artStyle == "darkmat")
+        {
+            var shade = new GradientVisual { StartPosition = new Vector2(0f, -0.5f), EndPosition = new Vector2(0f, 0.5f),
+                StopOffset = new PropertyArray().Add(new PropertyValue(0f)).Add(new PropertyValue(1f)),
+                StopColor = new PropertyArray().Add(new PropertyValue(new Color(0, 0, 0, artStyle == "mat" ? 0.35f : 0.55f))).Add(new PropertyValue(new Color(0, 0, 0, 0))) };
+            piece.Add(new View { Position2D = new Position2D(x, y), Size2D = new Size2D(w, 8), Background = shade.OutputVisualMap });
+        }
+        return piece;
+    }
+
+    void StopSaverArt()
+    {
+        if (artTimer != null) { Drop(artTimer); artTimer = null; }
+        artFade?.Stop();
+        artFade = null;
+        if (artLayer != null)
+        {
+            try
+            {
+                foreach (var v in artLayer.Children.ToList()) { artLayer.Remove(v); v.Dispose(); }
+                radioView?.Remove(artLayer);
+                artLayer.Dispose();
+            }
+            catch { }
+        }
+        artLayer = artFrame = artPrev = null;
     }
 
 #if TVS_LOCAL

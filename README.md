@@ -9,10 +9,15 @@ Tested on a Samsung UN50U8000F (Tizen 10).
 ## What it does
 
 - **Home**: a large shelf over a wallpaper, the row of your apps (in Vetro's order, with the pictures you gave them in
-  Vetro) and rows of what apps on the TV recommend or let you continue, read from the TV's own preview data.
+  Vetro, plus the inputs you pinned and the custom tiles you made in Vetro, which run their actions there) and rows of what apps on the TV recommend or let you continue, read from the TV's own preview data.
+- **Inputs**: the HDMI inputs with the names you gave them in Vetro, and USB drives while they are plugged in (opened
+  in My Contents).
 - **Apps page**, a **control center** and **settings** grouped by topic, plus a simple mode with less on screen.
-- **A bar over apps**: pressing Home inside an app shows the apps row over it instead of leaving it.
-- **Screen saver**: clock, date and weather over the wallpaper, optionally over Apple's aerial videos.
+- **A bar over apps**: pressing Home inside an app shows the apps row over it instead of leaving it. With a Vetro
+  that hands the Home key to TayroSmart ([andrearicci93/vetro#465](https://github.com/andrearicci93/vetro/pull/465)),
+  the app keeps playing under the bar; otherwise it pauses while the bar is up.
+- **Screen saver**: clock, date and weather over the wallpaper, Apple's aerial videos or an art gallery of
+  public-domain paintings, framed on a gallery wall or in a mat; it can start after 15 seconds to 20 minutes.
 - **Weather**, Spanish and English (following the TV's language), themes, and Vetro's Shards (such as Ad-free
   YouTube) where they fit.
 
@@ -47,7 +52,10 @@ The Shard is packed with Vetro's tool: `node <vetro>/app/scripts/vetro-plugin.cj
 - No accounts, ads or analytics.
 - Weather comes from [Open-Meteo](https://open-meteo.com). Unless you pick a city in Settings, the city is approximated
   from your connection's public address with [ipwho.is](https://ipwho.is).
-- Apple's aerial videos, when switched on, stream from Apple's servers.
+- Apple's aerial videos, when chosen, stream from Apple's servers over plain HTTP (the only way Apple serves the set
+  the TV can play).
+- The art gallery, when chosen, downloads paintings from the servers of the Cleveland Museum of Art, The Met and the Art
+  Institute of Chicago (to which it names itself as "TayroSmartTV", as that museum asks) and keeps them in the app's image cache.
 - A development log is sent only when a file named `devlog` exists in the app's data folder, to the address it holds.
 
 ## Layout

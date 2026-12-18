@@ -47,7 +47,7 @@ public sealed partial class TayroSmartTV
             var sc = new Vector3(FocusScale, FocusScale, 1);
             if (holding) cur.Card.Scale = sc; else anim.AnimateTo(cur.Card, "Scale", sc);
             var row = rows[rowIndex];
-            float tx = Math.Min(0, ScreenW - Left - (cur.X + cur.W));
+            float tx = row.ScrollX = LauncherLogic.TrackX(row.ScrollX, cur.X, cur.W, ScreenW, Left);
             // Only what actually changes is animated: a move inside a row that does not scroll touches neither the track,
             // the rows layer nor the full-screen dim, so the compositor redraws two cards instead of the whole stage.
             if (moving || Math.Abs(row.Track.PositionX - tx) > 0.5f) anim.AnimateTo(row.Track, "PositionX", tx);

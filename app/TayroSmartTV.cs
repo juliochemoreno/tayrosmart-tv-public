@@ -98,7 +98,7 @@ public sealed partial class TayroSmartTV : NUIApplication
         public View Card; public ImageView Img; public string Title, Sub, ImageUrl, App, ActionType, Action;
         public Action Open; public int X, W; public bool Loading, Dead; public string Local, Logo, Key;
     }
-    sealed class Row { public string Title; public TextLabel TitleLbl; public List<Item> Items = new List<Item>(); public View Holder, Track; public int Y, H; }
+    sealed class Row { public string Title; public TextLabel TitleLbl; public List<Item> Items = new List<Item>(); public View Holder, Track; public int Y, H; public float ScrollX; }
 
     static readonly Dictionary<string, string[]> Providers = new Dictionary<string, string[]>
     {
@@ -416,6 +416,7 @@ public sealed partial class TayroSmartTV : NUIApplication
         ShowSplash();
         WatchPower();
         uiReady = true;
+        PrepareFloatBarSoon();       // FloatBar.cs: the first Home over an app then shows its bar at once
         // The start-up screen (same background and brand, logo already in place) is now on top: the plain cover can go.
         if (bootCover != null) { Window.Default.Remove(bootCover); bootCover.Dispose(); bootCover = null; BootLog("cover-off"); }
     }
@@ -440,12 +441,18 @@ public sealed partial class TayroSmartTV : NUIApplication
         SetVideoWindowMode(false);
         if (IsSelf("com.samsung.tv.csfs")) vconf_set_int("memory/eden/activate_status", 0);
         Log("pause");
+        StartHomeWait();                 // the next Home may be handed to us instead of launching us (FloatBar.cs)
     }
 
     // Pressing the remote's Home button relaunches us: close any open overlay and return to the Home apps row.
     protected override void OnResume()
     {
         base.OnResume();
+        // Showing the floating bar resumes us about 50 ms later (2026-12-18): not a return, the app stays in front and playing.
+        if (barInFloat && Environment.TickCount - overlayAt < 3000) { Log("resume-while-float", new { ms = Environment.TickCount - overlayAt }); return; }
+        if (barInFloat) LeaveOverlay("resume");
+        StopHomeWait();
+        PrepareFloatBarSoon();
         bootRaised = true; resumedOnce = true;
         if (OverlayHandles("resume")) return;      // experiment, off unless <data>/overlaytest exists
         // Resumed within 12 s of opening an app, without the Home key: the app is still opening, not leaving. YouTube goes

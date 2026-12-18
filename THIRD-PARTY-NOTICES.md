@@ -4,7 +4,7 @@ TayroSmart TV is released under the MIT License (see `LICENSE`). It includes or 
 
 ## Vetro
 
-`app/GuideReply.cs` and `app/NumberEntry.cs` are ported from [Vetro](https://github.com/andrearicci93/vetro); other parts
+`app/GuideReply.cs`, `app/NumberEntry.cs` and `app/UsbSources.cs` are ported from [Vetro](https://github.com/andrearicci93/vetro); other parts
 follow its tuner and launcher (see the comments that name it).
 
 ```
@@ -66,6 +66,19 @@ The photos in `app/res/wallpapers/` are from [Unsplash](https://unsplash.com), u
 (coast), Jms (valley-snow), Johannes Plenio (forest), Jonatan Pie (aurora, night-sky), Stefan Stefancik (milky-way),
 Su San Lee (kyoto), Urban Vintage (hills), Wil Stewart (waterfall). The settings show each credit next to the picture.
 The pattern wallpapers (`pattern-*.jpg`) are drawn by `tools/make-patterns.swift` and are covered by the MIT License.
+
+## Art gallery
+
+The screen saver's art gallery shows paintings from the [Cleveland Museum of Art](https://www.clevelandart.org)'s Open
+Access collection, which the museum releases under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The app
+ships only the list in `app/res/art.tsv` (titles, artists, dates and links, made by `tools/make-art-list.py` from the
+museum's [Open Access API](https://openaccess-api.clevelandart.org)); the pictures are fetched from the museum's servers.
+
+It also shows well-known paintings and prints from [The Metropolitan Museum of Art](https://www.metmuseum.org)'s Open
+Access collection and the [Art Institute of Chicago](https://www.artic.edu)'s public-domain collection, both released
+under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The app ships only the list in `app/res/art-famous.tsv`
+(picked by hand on 2026-12-18 from the museums' public APIs, each marked public domain by the museum, landscape, at
+least 1686 px wide); the pictures are fetched from the museums' servers.
 
 ## Inter
 

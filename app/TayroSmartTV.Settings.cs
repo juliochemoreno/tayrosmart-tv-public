@@ -136,9 +136,31 @@ public sealed partial class TayroSmartTV
         new SetRow { Label = L.ThemeTitle, Chevron = true, Value = () => T == Graphite ? L.ThemeGraphite : L.ThemePurple, Hint = L.ThemeHint, Run = () => PushSet(L.ThemeTitle, ThemeSettings) },
         new SetRow { Label = L.Wallpaper, Chevron = true, Value = WallpaperName, Hint = L.WallpaperSettingHint, Run = () => PushSet(L.Wallpaper, WallpaperSettings) },
         new SetRow { Label = L.Clock, Glyph = "clock", Value = () => prefs.Clock12 ? L.Clock12h : L.Clock24h, Hint = L.ClockHint, Run = () => { prefs.Clock12 = !prefs.Clock12; SavePrefs(); clockLabel.Text = ClockText(); } },
-        new SetRow { Label = L.SaverTitle, Glyph = "clock", Value = () => prefs.SaverMin == 0 ? L.Off : prefs.SaverMin + " min", Hint = L.SaverHint, Run = () => { prefs.SaverMin = prefs.SaverMin == 0 ? 1 : prefs.SaverMin == 1 ? 5 : prefs.SaverMin == 5 ? 10 : prefs.SaverMin == 10 ? 20 : 0; SavePrefs(); RefreshSet(); } },
+        new SetRow { Label = L.SaverTitle, Glyph = "clock", Chevron = true, Value = SaverSummary, Hint = L.SaverHint, Run = () => PushSet(L.SaverTitle, SaverSettings) },
         new SetRow { Label = L.WeatherTitle, Chevron = true, Value = () => prefs.AutoCity ? L.ApproxByIp : prefs.City, Hint = L.WeatherSettingsHint, Run = () => PushSet(L.WeatherTitle, WeatherOptions) }
     };
+
+    string SaverSummary()
+    {
+        int sec = SaverDelay();
+        if (sec <= 0) return L.Off;
+        string show = SaverShowMode();
+        return SaverLogic.DelayText(sec) + " · " + (show == "art" ? L.SaverArtShort : show == "aerials" ? L.SaverAerialsShort : L.SaverWallpaperShort);
+    }
+
+    // Screen saver: how long to wait, then what it shows.
+    List<SetRow> SaverSettings()
+    {
+        void Pick(string v) { prefs.SaverShow = v; SavePrefs(); RefreshSet(); }
+        return new List<SetRow>
+        {
+            new SetRow { Label = L.SaverAfter, Glyph = "clock", Value = () => SaverDelay() <= 0 ? L.Off : SaverLogic.DelayText(SaverDelay()), Hint = L.SaverAfterHint, Run = () => { prefs.SaverSec = SaverLogic.NextDelay(SaverDelay()); SavePrefs(); RefreshSet(); } },
+            new SetRow { Section = L.SaverShowSection, Sub = true, Label = L.SaverWallpaper, Check = () => SaverShowMode() == "wallpaper", Hint = L.SaverWallpaperHint, Run = () => Pick("wallpaper") },
+            new SetRow { Sub = true, Label = L.SaverAerials, Check = () => SaverShowMode() == "aerials", Hint = L.SaverAerialsHint, Run = () => Pick("aerials") },
+            new SetRow { Sub = true, Label = L.SaverArt, Check = () => SaverShowMode() == "art", Hint = L.SaverArtHint, Run = () => Pick("art") },
+            new SetRow { Section = L.SaverArt, Label = L.SaverFrame, Glyph = "clock", Value = () => L.FrameName(SaverLogic.Frame(prefs.SaverFrame)), Hint = L.SaverFrameHint, Run = () => { prefs.SaverFrame = SaverLogic.NextFrame(prefs.SaverFrame); SavePrefs(); RefreshSet(); } }
+        };
+    }
 
     List<SetRow> AppsSettings() => new List<SetRow>
     {
@@ -698,8 +720,54 @@ public sealed partial class TayroSmartTV
         Task.Run(async () =>
         {
             var list = await Vetro.Inputs().ConfigureAwait(false);
-            if (list != null) vetroInputs = VetroParse.HdmiInputs(list);
+            if (list != null) { vetroInputs = VetroParse.HdmiInputs(list); vetroUsbApp = VetroParse.UsbApp(list); vetroUsbKnown = true; }
         });
+    }
+
+    // ---------- USB drives in the Inputs menu, after Vetro's Sources page (UsbSources.cs): one row per drive the TV has mounted,
+    // opened in My Contents as Samsung's Source list opens it. Vetro says whether My Contents is there and not turned off;
+    // before it answers, an installed My Contents is enough.
+    const string MyContentsApp = "com.samsung.tv.mycontents", MountsFile = "/proc/mounts";
+    string vetroUsbApp;
+    bool vetroUsbKnown;
+    string UsbApp() => vetroUsbKnown ? vetroUsbApp : InstalledQuick(MyContentsApp) ? MyContentsApp : null;
+
+    // The drives mounted now, with their names; none without the app that opens them.
+    List<(string label, string path)> UsbDrivesNow()
+    {
+        if (UsbApp() == null) return new List<(string label, string path)>();
+        try { return UsbSources.Labels(UsbSources.ParseMounts(File.ReadAllText(MountsFile)), UsbName); }
+        catch (Exception ex) { Log("usb-mounts-error", new { ex.Message }); return new List<(string label, string path)>(); }
+    }
+
+    // A drive's vendor and model as the kernel reports them (/sys/block/sda/device), or null.
+    static string UsbName(string device)
+    {
+        string disk = UsbSources.BlockName(device);
+        if (disk == null) return null;
+        string dir = System.IO.Path.Combine("/sys/block", disk, "device");
+        string Read(string f) { try { var p = System.IO.Path.Combine(dir, f); return File.Exists(p) ? File.ReadAllText(p) : ""; } catch { return ""; } }
+        return UsbSources.CleanName(Read("vendor"), Read("model"));
+    }
+
+    // Opens a drive in My Contents with its name, mount point and the type "USB": My Contents shows itself only for a request with
+    // these three, and then opens on that drive. A drive pulled out since the menu opened is not sent.
+    void OpenUsbDrive(string label, string path)
+    {
+        string app = UsbApp();
+        bool mounted = false;
+        try { mounted = UsbSources.Mounted(File.ReadAllText(MountsFile), path); } catch (Exception ex) { Log("usb-mounts-error", new { ex.Message }); }
+        Log("usb-open", new { path, app, mounted });
+        if (app == null || !mounted) return;
+        AppControl Request()
+        {
+            var ac = new AppControl { ApplicationId = app, Operation = "http://tizen.org/appcontrol/operation/default" };
+            ac.ExtraData.Add("device_name", label); ac.ExtraData.Add("device_path", path); ac.ExtraData.Add("device_type", "USB");
+            return ac;
+        }
+        lastLaunched = app; launchedAt = Environment.TickCount; handedBack = false; lastLaunch = Request();
+        try { AppControl.SendLaunchRequest(Request()); Log("launch-ok", new { id = app }); }
+        catch (Exception ex) { Log("usb-open-error", new { path, ex.Message }); }
     }
 
     static (string name, string port, int source)[] DefaultInputs => new[]

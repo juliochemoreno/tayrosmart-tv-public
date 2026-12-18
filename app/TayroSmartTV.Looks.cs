@@ -13,6 +13,8 @@ public partial class TayroSmartTV
     string VetroCacheFile => System.IO.Path.Combine(Tizen.Applications.Application.Current.DirectoryInfo.Data, "vetro-dock.json");
     Dictionary<string, VetroLook> vetroLooks = new Dictionary<string, VetroLook>();
     List<string> vetroOrder = new List<string>();      // Vetro's row order as this launcher's tile keys
+    List<(string id, string label)> vetroTiles = new List<(string id, string label)>();      // Vetro's custom tiles in its row
+    List<(int source, string label)> vetroRowInputs = new List<(int source, string label)>();      // inputs pinned to Vetro's row
     VetroSettings vetroSet = new VetroSettings();
     string vetroSubset;                 // what the values above were read from
     bool vetroCacheRead;
@@ -51,6 +53,8 @@ public partial class TayroSmartTV
         vetroSubset = subset;
         vetroLooks = VetroParse.Looks(subset);
         vetroOrder = VetroParse.RowOrder(subset, TvTileId);
+        vetroTiles = VetroParse.Tiles(subset);
+        vetroRowInputs = VetroParse.RowInputs(subset);
         vetroSet = VetroParse.Settings(subset);
         NoMotion = vetroSet.NoMotion;
         // The clock follows Vetro when Vetro's choice changes; changing it here holds until then.
@@ -61,7 +65,7 @@ public partial class TayroSmartTV
         vetroLooksVersion++;
         if (from == "api")
             try { File.WriteAllText(VetroCacheFile, subset); } catch (Exception ex) { Log("vetro-copy-write-error", new { ex.Message }); }
-        Log("vetro-looks", new { from, n = vetroLooks.Count, order = vetroOrder.Count, cards = vetroSet.Cards.Count });
+        Log("vetro-looks", new { from, n = vetroLooks.Count, order = vetroOrder.Count, cards = vetroSet.Cards.Count, tiles = vetroTiles.Count, inputs = vetroRowInputs.Count });
         return true;
     }
 
@@ -76,13 +80,22 @@ public partial class TayroSmartTV
         appsSignature = null; RefreshAppsIfChanged();
     }
 
+    // One of Vetro's custom tiles in the row: its id here is its row key, "tile:<id>".
+    static bool IsVetroTile(string id) => id != null && id.StartsWith("tile:", StringComparison.Ordinal);
+    // An input pinned to Vetro's row: its id here is its row key, "source:<n>".
+    static bool IsVetroInput(string id) => id != null && id.StartsWith("source:", StringComparison.Ordinal);
+    // A tile that comes from Vetro's row rather than an installed app: it is taken out of the row in Vetro, not here.
+    static bool FromVetroRow(string id) => IsVetroTile(id) || IsVetroInput(id);
+    // The row key Vetro keeps an app's (or a custom tile's, or an input's) name and picture under.
+    static string LookKey(string appId) => FromVetroRow(appId) ? appId : "app:" + appId;
+
     // The owner's name for an app, or null.
-    string LookName(string appId) => appId != null && Looks().TryGetValue("app:" + appId, out var l) && !string.IsNullOrEmpty(l.Name) ? l.Name : null;
+    string LookName(string appId) => appId != null && Looks().TryGetValue(LookKey(appId), out var l) && !string.IsNullOrEmpty(l.Name) ? l.Name : null;
 
     // The owner's picture for a row key ("app:<id>", "source:<n>", "live:..."), or null. Only a file that is there.
     string LookPicture(string key) => key != null && Looks().TryGetValue(key, out var l) && l.Picture != null && File.Exists(l.Picture) ? l.Picture : null;
     // True when that picture is a library glyph (see VetroLook.Glyph).
     bool LookGlyph(string key) => key != null && Looks().TryGetValue(key, out var l) && l.Glyph;
-    string LookIcon(string appId) => appId == null ? null : LookPicture("app:" + appId);
+    string LookIcon(string appId) => appId == null ? null : LookPicture(LookKey(appId));
     string LookLivePicture() => Looks().Keys.Where(k => k.StartsWith("live:", StringComparison.Ordinal)).Select(LookPicture).FirstOrDefault(p => p != null);
 }
