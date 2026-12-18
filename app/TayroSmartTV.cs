@@ -283,7 +283,6 @@ public sealed partial class TayroSmartTV : NUIApplication
         // The window stays transparent; the opaque stage paints the UI, and only the TV cutout lets the video through.
         Window.Default.BackgroundColor = new Color(0, 0, 0, 0);
         Window.Default.KeyEvent += OnKey;
-        GrabNavigationKeys();
 
         stage = new View { Size2D = new Size2D(ScreenW, ScreenH), BackgroundColor = Bg };
         Window.Default.Add(stage);

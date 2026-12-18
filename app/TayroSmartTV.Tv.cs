@@ -1059,27 +1059,6 @@ public sealed partial class TayroSmartTV
         catch { }
     }
 
-    // Registers the navigation keys for our window the way Samsung Home does (KeyRegistrant: TV key grab mode Registered).
-    // Tizen.TV.NUI is Samsung's own library on the TV; it is reached by reflection so the app builds without it.
-    void GrabNavigationKeys()
-    {
-        try
-        {
-            var asm = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "Tizen.TV.NUI")
-                ?? System.Reflection.Assembly.Load(new System.Reflection.AssemblyName("Tizen.TV.NUI"));
-            var grab = asm.GetType("Tizen.TV.NUI.TVWindow", true).GetMethods()
-                .First(m => m.Name == "GrabKeyList" && m.IsStatic && m.GetParameters().Length == 2);
-            var modeT = asm.GetType("Tizen.TV.NUI.TVKeyGrabModes", true);
-            var pairT = typeof(KeyValuePair<,>).MakeGenericType(typeof(string), modeT);
-            var keys = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(pairT));
-            foreach (var k in new[] { "Up", "Left", "Right", "Down", "Return", "KP_Enter", "XF86Back" })
-                keys.Add(Activator.CreateInstance(pairT, k, Enum.Parse(modeT, "Registered")));
-            grab.Invoke(null, new object[] { Window.Default, keys });
-            Log("key-grab", new { n = keys.Count });
-        }
-        catch (Exception ex) { Log("key-grab-error", new { (ex.InnerException ?? ex).Message }); }
-    }
-
     void SetVideoWindowMode(bool on)
     {
         try

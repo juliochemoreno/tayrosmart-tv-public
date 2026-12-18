@@ -155,10 +155,13 @@ var PAGE = '<!doctype html><meta charset="utf-8"><meta name="color-scheme" conte
     '$("go").style.display=s.launcher==="tayro"?"none":"";$("off").style.display=s.launcher==="tayro"?"":"none";' +
     '$("go").disabled=!s.installed||s.busy;$("off").disabled=!!s.busy;' +
     '$("err").textContent=s.error||(!s.installed?T.missing:"")}' +
-    'function load(){fetch("state").then(function(r){return r.json()}).then(show)}' +
+    // Vetro restarting or out of reach: say so instead of leaving the dots, and look again in a few seconds.
+    'function down(){armed=false;$("inst").textContent="?";$("home").textContent=T.unknown;$("err").textContent="";' +
+    '$("go").style.display=$("off").style.display="none";setTimeout(load,5000)}' +
+    'function load(){fetch("state").then(function(r){return r.json()}).then(show,down)}' +
     'function post(p){$("go").disabled=$("off").disabled=true;$("err").textContent=T.wait;' +
     'fetch(p,{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}).then(function(r){return r.json()})' +
-    '.then(function(s){armed=false;if(s.ok)show(s);else{$("err").textContent=s.error;load()}})}' +
+    '.then(function(s){armed=false;if(s.ok)show(s);else{$("err").textContent=s.error;load()}},down)}' +
     '$("go").onclick=function(){post("use")};' +
     '$("off").onclick=function(){if(!armed){armed=true;$("off").textContent=T.sure;setTimeout(function(){armed=false;$("off").textContent=T.off},4000);return}post("release")};' +
     'load();' +
