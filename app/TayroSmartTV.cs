@@ -377,8 +377,9 @@ public sealed partial class TayroSmartTV : NUIApplication
         if (Simple) ApplyLayout();
         FocusItem(true); Mk("focus");
         var tick = Keep(new Timer(30000));
-        tick.Tick += (s, e) => { clockLabel.Text = ClockText(); UpdateClockPill(); if (radioView != null && radioView.Visibility) { radioClock.Text = ClockText(); radioDate.Text = RadioDateText(); } RefreshTvTile(); return true; };
+        tick.Tick += (s, e) => { clockLabel.Text = ClockText(); UpdateClockPill(); UpdateNightDim(); if (radioView != null && radioView.Visibility) { radioClock.Text = ClockText(); radioDate.Text = RadioDateText(); } RefreshTvTile(); return true; };
         tick.Start();
+        UpdateNightDim();
         if (coldBoot) { var w = Keep(new Timer(15000)); w.Tick += (o3, e3) => { Drop(w); LoadWeather(); return false; }; w.Start(); }
         else LoadWeather();
         Mk("weather");

@@ -480,6 +480,16 @@ internal static class SaverLogic
     public static string Frame(string pref) => Array.IndexOf(Frames, pref) >= 0 ? pref : "wall";
     public static string NextFrame(string pref) => Frames[(Array.IndexOf(Frames, Frame(pref)) + 1) % Frames.Length];
 
+    /// <summary>Minutes a work stays up, in the order Settings cycles through them; five is the default.</summary>
+    public static readonly int[] ArtEvery = { 1, 5, 15, 30, 60 };
+    public static int ArtMinutes(int pref) => Array.IndexOf(ArtEvery, pref) >= 0 ? pref : 5;
+    public static int NextArtMinutes(int pref) => ArtEvery[(Array.IndexOf(ArtEvery, ArtMinutes(pref)) + 1) % ArtEvery.Length];
+
+    /// <summary>The works a frame style shows. An upright work hangs whole in a frame or a mat; filling the screen would cut
+    /// most of it away, so "none" leaves the upright ones out.</summary>
+    public static List<ArtWork> ArtFor(string frame, List<ArtWork> all) =>
+        Frame(frame) == "none" ? all.Where(a => a.Width >= a.Height).ToList() : all;
+
     /// <summary>Where a work goes for a frame style: the picture's box, centred, and the width of what borders it (the wood, or the
     /// mat's bevel). The margins are the ones chosen on a preview page: 9 % and 6 % of the screen's width round the frame on
     /// the wall, 6 % and 4.2 % round a mat's opening. "none" covers the screen.</summary>
@@ -492,6 +502,25 @@ internal static class SaverLogic
         int padX = (int)Math.Round(screenW * (wall ? 0.09 : 0.06)), padY = (int)Math.Round(screenW * (wall ? 0.06 : 0.042));
         var (fw, fh) = Fit(w, h, screenW - 2 * (padX + edge), screenH - 2 * (padY + edge));
         return ((screenW - fw) / 2, (screenH - fh) / 2, fw, fh, edge);
+    }
+
+    /// <summary>The museum label under a work on the gallery wall: its title, then the artist and the date, then the museum.
+    /// A part the list does not have is left out.</summary>
+    public static (string title, string byline, string museum) Plaque(ArtWork a)
+    {
+        string artist = (a.Artist ?? "").Trim(), date = (a.Date ?? "").Trim();
+        return ((a.Title ?? "").Trim(), artist.Length > 0 && date.Length > 0 ? artist + ", " + date : artist + date, (a.Museum ?? "").Trim());
+    }
+
+    public const int PlaqueW = 460, PlaqueH = 78, PlaqueGap = 16;
+
+    /// <summary>Where the label goes: centred under the frame, a little below it. Null when the wall under the frame is too short
+    /// for it (the label is never put over the work).</summary>
+    public static (int x, int y, int w, int h)? PlaquePlace(int frameBottom, int screenW, int screenH)
+    {
+        int y = frameBottom + PlaqueGap;
+        if (y + PlaqueH + 10 > screenH) return null;
+        return ((screenW - PlaqueW) / 2, y, PlaqueW, PlaqueH);
     }
 
     // The gallery's pictures are a few MB each: the cache keeps the newest `keep` of them, never one in use.
@@ -512,4 +541,38 @@ internal static class SaverLogic
         if (deck.Count > 0 && count > 1 && more[0] == deck[deck.Count - 1]) (more[0], more[1]) = (more[1], more[0]);
         deck.AddRange(more);
     }
+}
+
+/// <summary>Night dimming: the launcher's own screens go darker in the evening (an idea from Free My TV and Glass Home). It is a
+/// dark veil over Home, the menus, the guide and the screen saver; live TV in full screen and other apps are never under it.</summary>
+internal static class NightDim
+{
+    // When it is on, in the order Settings cycles through them: never, two evening-to-morning windows, or all day.
+    public static readonly string[] Schedules = { "off", "22-7", "20-6", "always" };
+    public static string Schedule(string pref) => Array.IndexOf(Schedules, pref) >= 0 ? pref : "off";
+    public static string NextSchedule(string pref) => Schedules[(Array.IndexOf(Schedules, Schedule(pref)) + 1) % Schedules.Length];
+
+    public static readonly string[] Levels = { "low", "medium", "high" };
+    public static string Level(string pref) => Array.IndexOf(Levels, pref) >= 0 ? pref : "medium";
+    public static string NextLevel(string pref) => Levels[(Array.IndexOf(Levels, Level(pref)) + 1) % Levels.Length];
+
+    /// <summary>How dark the veil is: the share of the picture's light it takes away.</summary>
+    public static float Opacity(string level)
+    {
+        level = Level(level);
+        return level == "low" ? 0.25f : level == "high" ? 0.55f : 0.4f;
+    }
+
+    /// <summary>Whether the schedule covers this hour of the day (0 to 23, local time). A window runs past midnight.</summary>
+    public static bool Active(string schedule, int hour)
+    {
+        schedule = Schedule(schedule);
+        if (schedule == "always") return true;
+        if (schedule == "22-7") return hour >= 22 || hour < 7;
+        if (schedule == "20-6") return hour >= 20 || hour < 6;
+        return false;
+    }
+
+    /// <summary>Whether the veil shows now. Live TV in full screen stays as it is broadcast, unless the screen saver is over it.</summary>
+    public static bool Shows(string schedule, int hour, bool tvFull, bool saverOn) => Active(schedule, hour) && (!tvFull || saverOn);
 }

@@ -137,6 +137,8 @@ public sealed partial class TayroSmartTV
         new SetRow { Label = L.Wallpaper, Chevron = true, Value = WallpaperName, Hint = L.WallpaperSettingHint, Run = () => PushSet(L.Wallpaper, WallpaperSettings) },
         new SetRow { Label = L.Clock, Glyph = "clock", Value = () => prefs.Clock12 ? L.Clock12h : L.Clock24h, Hint = L.ClockHint, Run = () => { prefs.Clock12 = !prefs.Clock12; SavePrefs(); clockLabel.Text = ClockText(); } },
         new SetRow { Label = L.SaverTitle, Glyph = "clock", Chevron = true, Value = SaverSummary, Hint = L.SaverHint, Run = () => PushSet(L.SaverTitle, SaverSettings) },
+        new SetRow { Label = L.NightDimTitle, Glyph = "clock", Value = () => L.NightDimSchedule(NightDim.Schedule(prefs.NightDim)), Hint = L.NightDimHint, Run = () => { prefs.NightDim = NightDim.NextSchedule(prefs.NightDim); SavePrefs(); UpdateNightDim(); RefreshSet(); } },
+        new SetRow { Label = L.NightDimLevelTitle, Glyph = "clock", Value = () => L.NightDimLevel(NightDim.Level(prefs.NightDimLevel)), Hint = L.NightDimLevelHint, Run = () => { prefs.NightDimLevel = NightDim.NextLevel(prefs.NightDimLevel); SavePrefs(); UpdateNightDim(); RefreshSet(); } },
         new SetRow { Label = L.WeatherTitle, Chevron = true, Value = () => prefs.AutoCity ? L.ApproxByIp : prefs.City, Hint = L.WeatherSettingsHint, Run = () => PushSet(L.WeatherTitle, WeatherOptions) }
     };
 
@@ -158,7 +160,9 @@ public sealed partial class TayroSmartTV
             new SetRow { Section = L.SaverShowSection, Sub = true, Label = L.SaverWallpaper, Check = () => SaverShowMode() == "wallpaper", Hint = L.SaverWallpaperHint, Run = () => Pick("wallpaper") },
             new SetRow { Sub = true, Label = L.SaverAerials, Check = () => SaverShowMode() == "aerials", Hint = L.SaverAerialsHint, Run = () => Pick("aerials") },
             new SetRow { Sub = true, Label = L.SaverArt, Check = () => SaverShowMode() == "art", Hint = L.SaverArtHint, Run = () => Pick("art") },
-            new SetRow { Section = L.SaverArt, Label = L.SaverFrame, Glyph = "clock", Value = () => L.FrameName(SaverLogic.Frame(prefs.SaverFrame)), Hint = L.SaverFrameHint, Run = () => { prefs.SaverFrame = SaverLogic.NextFrame(prefs.SaverFrame); SavePrefs(); RefreshSet(); } }
+            new SetRow { Section = L.SaverArt, Label = L.SaverFrame, Glyph = "clock", Value = () => L.FrameName(SaverLogic.Frame(prefs.SaverFrame)), Hint = L.SaverFrameHint, Run = () => { prefs.SaverFrame = SaverLogic.NextFrame(prefs.SaverFrame); SavePrefs(); RefreshSet(); } },
+            new SetRow { Label = L.SaverArtEvery, Glyph = "clock", Value = () => SaverLogic.ArtMinutes(prefs.SaverArtMin) + " min", Hint = L.SaverArtEveryHint, Run = () => { prefs.SaverArtMin = SaverLogic.NextArtMinutes(prefs.SaverArtMin); SavePrefs(); RefreshSet(); } },
+            new SetRow { Label = L.SaverPlaque, Glyph = "clock", Value = () => prefs.SaverPlaque ? L.On : L.Off, Hint = L.SaverPlaqueHint, Run = () => { prefs.SaverPlaque = !prefs.SaverPlaque; SavePrefs(); RefreshSet(); } }
         };
     }
 

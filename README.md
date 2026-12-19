@@ -20,7 +20,10 @@ Tested on a Samsung UN50U8000F (Tizen 10).
   that hands the Home key to TayroSmart ([andrearicci93/vetro#465](https://github.com/andrearicci93/vetro/pull/465)),
   the app keeps playing under the bar; otherwise it pauses while the bar is up.
 - **Screen saver**: clock, date and weather over the wallpaper, Apple's aerial videos or an art gallery of
-  public-domain paintings, framed on a gallery wall or in a mat; it can start after 15 seconds to 20 minutes.
+  public-domain paintings, wide and upright, framed on a gallery wall (with a museum label under each work) or in a
+  mat; it can start after 15 seconds to 20 minutes, and a work stays from 1 to 60 minutes.
+- **Dim at night**: Home, the menus, the guide and the screen saver go darker from 22:00 to 7:00, from 20:00 to 6:00
+  or always, in three levels. Live TV in full screen and other apps are not dimmed.
 - **Weather**, Spanish and English (following the TV's language), themes, and Vetro's Shards (such as Ad-free
   YouTube) where they fit.
 

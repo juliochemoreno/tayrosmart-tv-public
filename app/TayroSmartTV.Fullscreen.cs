@@ -118,6 +118,7 @@ public sealed partial class TayroSmartTV
     {
         ScheduleProbeInfo("full");
         tvFull = true;
+        UpdateNightDim();
         StopEq(tvEqAnims);      // the TV page is hidden under the video
         StopEq(radioPreviewAnims); radioPreview?.Hide();
         if (prefs.FullScreenVisits <= 3) { prefs.FullScreenVisits++; SavePrefs(); }
@@ -136,6 +137,7 @@ public sealed partial class TayroSmartTV
     {
         if (!tvFull) return;
         tvFull = false;
+        UpdateNightDim();
         fullRevealTimer?.Stop(); fullRevealTimer = null;
         fullCoverFadeAnim?.Stop(); fullCoverFadeAnim = null;
         if (fullCover != null) { fullCover.Opacity = 0f; fullCover.Hide(); }
@@ -919,6 +921,7 @@ public sealed partial class TayroSmartTV
     void ShowSaver()
     {
         saverOn = true;
+        UpdateNightDim();
         BuildAmbient(null);
         string show = SaverShowMode();
         Log("saver-on", new { sec = SaverDelay(), show });
@@ -930,6 +933,7 @@ public sealed partial class TayroSmartTV
     {
         if (!saverOn) return;
         saverOn = false;
+        UpdateNightDim();
         lastInputAt = Environment.TickCount;
         StopSaverVideo();
         StopSaverArt();
@@ -1041,13 +1045,15 @@ public sealed partial class TayroSmartTV
 
     // ----- Art gallery: the TV as a framed picture. Public-domain paintings listed in res/art.tsv (the Cleveland Museum of Art,
     // tools/make-art-list.py) and res/art-famous.tsv (well-known works from The Met and the Art Institute of Chicago, picked by
-    // hand), all landscape, with nothing over them: no clock, no date, no caption. Each hangs in a slim wooden
+    // hand), plus upright ones in res/art-portrait.tsv (Cleveland again), with nothing over them: no clock, no date. On the wall a
+    // small museum label hangs under the frame (title, artist and date, museum; Settings > Screen saver > Museum label). Each hangs in a slim wooden
     // frame on a lit gallery wall, or sits in a light or dark mat, or fills the screen (Settings > Screen saver > Frame;
-    // SaverLogic.ArtPlace). One every five minutes, in a shuffled order, with a slow cross-fade; the wall stays. Each picture (a few MB) is fetched once into the image
+    // SaverLogic.ArtPlace; an upright work is left out when it would fill the screen). One every five minutes (Settings > Screen saver >
+    // Change every), in a shuffled order, with a slow cross-fade; the wall stays. Each picture (a few MB) is fetched once into the image
     // cache, the next one while the current one shows, and only the newest ArtKeep stay. Until the first picture is
     // ready the wallpaper shows; if none can be fetched, the usual clock screen comes back.
-    const int ArtEveryMs = 5 * 60000, ArtKeep = 20;
-    List<ArtWork> artWorks;
+    const int ArtKeep = 20;
+    List<ArtWork> artWorks, artShown;       // every work listed; the ones this frame style shows
     readonly List<int> artDeck = new List<int>();
     int artPos;
     View artLayer, artFrame, artPrev;
@@ -1061,7 +1067,8 @@ public sealed partial class TayroSmartTV
         try
         {
             var lines = File.ReadAllLines(root + "art.tsv").AsEnumerable();
-            if (File.Exists(root + "art-famous.tsv")) lines = lines.Concat(File.ReadAllLines(root + "art-famous.tsv"));
+            foreach (var more in new[] { "art-famous.tsv", "art-portrait.tsv" })
+                if (File.Exists(root + more)) lines = lines.Concat(File.ReadAllLines(root + more));
             artWorks = SaverLogic.ParseArt(lines);
         }
         catch (Exception ex) { artWorks = new List<ArtWork>(); Log("art-list-error", new { ex.Message }); }
@@ -1070,8 +1077,8 @@ public sealed partial class TayroSmartTV
 
     ArtWork ArtAt(int pos)
     {
-        while (artDeck.Count <= pos) SaverLogic.ExtendDeck(artDeck, artWorks.Count, aerialRng);
-        return artWorks[artDeck[pos]];
+        while (artDeck.Count <= pos) SaverLogic.ExtendDeck(artDeck, artShown.Count, aerialRng);
+        return artShown[artDeck[pos]];
     }
 
     static string ArtName(ArtWork a) => "art-" + LauncherLogic.Hash(a.Image) + ".jpg";
@@ -1110,8 +1117,14 @@ public sealed partial class TayroSmartTV
     void StartSaverArt()
     {
         if (LoadArt().Count == 0 || radioView == null || artLayer != null) return;
+        var style = SaverLogic.Frame(prefs.SaverFrame);
+        var shown = SaverLogic.ArtFor(style, LoadArt());
+        if (shown.Count == 0) return;
+        // The deck holds places in the shown list: a style that shows other works starts a new round.
+        if (artShown == null || artShown.Count != shown.Count) { artDeck.Clear(); artPos = 0; }
+        artShown = shown;
         if (radioText != null) radioText.Opacity = 0f;
-        artStyle = SaverLogic.Frame(prefs.SaverFrame);
+        artStyle = style;
         artLayer = new View { Size2D = new Size2D(ScreenW, ScreenH), Opacity = 0f };
         if (artStyle == "wall")
         {
@@ -1154,7 +1167,7 @@ public sealed partial class TayroSmartTV
             _ = ArtFile(ArtAt(artPos));     // the next one, ready for its turn
         }
         else if (artFrame == null && radioText != null) radioText.Opacity = 1f;
-        var t = Keep(new Timer(ArtEveryMs));
+        var t = Keep(new Timer((uint)(SaverLogic.ArtMinutes(prefs.SaverArtMin) * 60000)));
         if (artTimer != null) Drop(artTimer);
         artTimer = t;
         t.Tick += (o, e) => { Drop(t); if (artTimer == t) artTimer = null; ShowNextArt(); return false; };
@@ -1171,6 +1184,29 @@ public sealed partial class TayroSmartTV
                 BorderlineWidth = 2, BorderlineColor = Hex("#5a4230"), BoxShadow = new Shadow(56, new Color(0, 0, 0, 0.65f), new Vector2(0, 28)) });
         else if (edge > 0)
             piece.Add(new View { Position2D = new Position2D(x - edge, y - edge), Size2D = new Size2D(w + 2 * edge, h + 2 * edge), BackgroundColor = artStyle == "mat" ? Hex("#faf8f3") : Hex("#3a3631") });
+        if (artStyle == "wall" && prefs.SaverPlaque)
+        {
+            var place = SaverLogic.PlaquePlace(y + h + edge, ScreenW, ScreenH);
+            var (title, byline, museum) = SaverLogic.Plaque(a);
+            if (place != null && title.Length > 0)
+            {
+                var (px, py, pw, ph) = place.Value;
+                // An off-white card, as beside a work in a museum; it fades in and out with its work.
+                var card = new View { Position2D = new Position2D(px, py), Size2D = new Size2D(pw, ph), BackgroundColor = Hex("#e6dfd0"), CornerRadius = 3f,
+                    BoxShadow = new Shadow(14, new Color(0, 0, 0, 0.5f), new Vector2(0, 6)) };
+                void Line(string text, int ly, int lh, float size, string color, string weight)
+                {
+                    if (text.Length == 0) return;
+                    var l = Label(text, 14, ly, pw - 28, lh, size, Hex(color), UiFont, weight);
+                    l.HorizontalAlignment = HorizontalAlignment.Center; l.Ellipsis = true;
+                    card.Add(l);
+                }
+                Line(title, 8, 24, 17, "#26221e", "semiBold");
+                Line(byline, 33, 20, 14.5f, "#4a443d", "normal");
+                Line(museum, 55, 16, 11.5f, "#7d7468", "normal");
+                piece.Add(card);
+            }
+        }
         // Decoded at the size it is shown, not the file's few thousand pixels.
         piece.Add(new ImageView { ResourceUrl = path, Position2D = new Position2D(x, y), Size2D = new Size2D(w, h), DesiredWidth = w, DesiredHeight = h });
         if (artStyle == "mat" || artStyle == "darkmat")

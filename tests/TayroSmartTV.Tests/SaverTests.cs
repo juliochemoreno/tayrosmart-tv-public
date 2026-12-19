@@ -90,6 +90,96 @@ public class SaverTests
         Assert.All(list.Where(a => a.Image.Contains("artic.edu")), a => Assert.NotNull(SaverLogic.ArtHeader(a.Image)));
     }
 
+    // The upright works (Cleveland): taller than wide, each picture once, none already in the landscape list.
+    [Fact]
+    public void ShippedPortraitList_ParsesWhole()
+    {
+        string dir = AppContext.BaseDirectory;
+        while (dir != null && !File.Exists(Path.Combine(dir, "app", "res", "art-portrait.tsv"))) dir = Path.GetDirectoryName(dir);
+        Assert.NotNull(dir);
+        var lines = File.ReadAllLines(Path.Combine(dir, "app", "res", "art-portrait.tsv"));
+        var list = SaverLogic.ParseArt(lines);
+        Assert.Equal(lines.Length, list.Count);
+        Assert.True(list.Count >= 20);
+        Assert.All(list, a => Assert.True(a.Height > a.Width, a.Title));
+        Assert.Equal(list.Count, list.Select(a => a.Image).Distinct().Count());
+        var landscape = SaverLogic.ParseArt(File.ReadAllLines(Path.Combine(dir, "app", "res", "art.tsv"))).Select(a => a.Image).ToHashSet();
+        Assert.DoesNotContain(list, a => landscape.Contains(a.Image));
+    }
+
+    [Fact]
+    public void ArtFor_FillingTheScreenLeavesUprightWorksOut()
+    {
+        var wide = new ArtWork { Title = "wide", Width = 3400, Height = 2247 };
+        var square = new ArtWork { Title = "square", Width = 2000, Height = 2000 };
+        var upright = new ArtWork { Title = "upright", Width = 2563, Height = 3400 };
+        var all = new List<ArtWork> { wide, upright, square };
+        Assert.Equal(new[] { wide, square }, SaverLogic.ArtFor("none", all));
+        foreach (var frame in new[] { "wall", "mat", "darkmat", null, "unknown" }) Assert.Equal(all, SaverLogic.ArtFor(frame, all));
+    }
+
+    [Theory]
+    [InlineData("wall")]
+    [InlineData("mat")]
+    [InlineData("darkmat")]
+    public void ArtPlace_UprightWork_WholeAndCentred(string frame)
+    {
+        var (x, y, w, h, edge) = SaverLogic.ArtPlace(frame, 2563, 3400, 1920, 1080);
+        Assert.Equal(2563.0 / 3400, (double)w / h, 2);          // its own shape, nothing cropped
+        Assert.True(h > w);
+        Assert.True(y - edge > 0 && y + h + edge < 1080);        // top and bottom inside the screen
+        Assert.InRange(1920 - x - w - x, 0, 1);                  // centred
+        Assert.InRange(1080 - y - h - y, 0, 1);
+    }
+
+    [Fact]
+    public void Plaque_TitleThenArtistAndDateThenMuseum_MissingPartsLeftOut()
+    {
+        var full = new ArtWork { Title = " The Red Kerchief ", Artist = "Claude Monet", Date = "c. 1868–73", Museum = "Cleveland Museum of Art" };
+        Assert.Equal(("The Red Kerchief", "Claude Monet, c. 1868–73", "Cleveland Museum of Art"), SaverLogic.Plaque(full));
+        Assert.Equal(("A", "Someone", ""), SaverLogic.Plaque(new ArtWork { Title = "A", Artist = "Someone" }));
+        Assert.Equal(("A", "1650", ""), SaverLogic.Plaque(new ArtWork { Title = "A", Date = "1650" }));
+        Assert.Equal(("", "", ""), SaverLogic.Plaque(new ArtWork()));
+    }
+
+    // Every shipped work, wide or upright, leaves room for the label under its frame on the wall.
+    [Fact]
+    public void PlaquePlace_UnderTheFrame_FitsForEveryShippedWork()
+    {
+        string dir = AppContext.BaseDirectory;
+        while (dir != null && !File.Exists(Path.Combine(dir, "app", "res", "art.tsv"))) dir = Path.GetDirectoryName(dir);
+        Assert.NotNull(dir);
+        var all = new[] { "art.tsv", "art-famous.tsv", "art-portrait.tsv" }.SelectMany(f => SaverLogic.ParseArt(File.ReadAllLines(Path.Combine(dir, "app", "res", f)))).ToList();
+        foreach (var a in all)
+        {
+            var (x, y, w, h, edge) = SaverLogic.ArtPlace("wall", a.Width, a.Height, 1920, 1080);
+            var place = SaverLogic.PlaquePlace(y + h + edge, 1920, 1080);
+            Assert.True(place != null, a.Title);
+            Assert.True(place.Value.y >= y + h + edge + 10, a.Title);          // clear of the frame
+            Assert.True(place.Value.y + place.Value.h <= 1080 - 10, a.Title);  // and of the screen's edge
+            Assert.InRange(1920 - place.Value.x - place.Value.w - place.Value.x, 0, 1);
+            Assert.NotEqual("", SaverLogic.Plaque(a).title);
+        }
+        Assert.Null(SaverLogic.PlaquePlace(1040, 1920, 1080));                 // no room: no label
+    }
+
+    [Theory]
+    [InlineData(0, 5)]
+    [InlineData(5, 5)]
+    [InlineData(15, 15)]
+    [InlineData(7, 5)]
+    [InlineData(-1, 5)]
+    public void ArtMinutes_UnknownIsFive(int pref, int minutes) => Assert.Equal(minutes, SaverLogic.ArtMinutes(pref));
+
+    [Fact]
+    public void NextArtMinutes_GoesRoundEveryChoice()
+    {
+        int m = 0;                                               // prefs saved before the choice existed
+        var seen = new List<int>();
+        for (int i = 0; i < 5; i++) { m = SaverLogic.NextArtMinutes(m); seen.Add(m); }
+        Assert.Equal(new[] { 15, 30, 60, 1, 5 }, seen);
+    }
+
     [Theory]
     [InlineData("https://www.artic.edu/iiif/2/abc/full/1686,/0/default.jpg", true)]
     [InlineData("https://images.metmuseum.org/CRDImages/ep/original/DT1567.jpg", false)]

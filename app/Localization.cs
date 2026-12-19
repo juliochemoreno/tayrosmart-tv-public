@@ -265,6 +265,16 @@ public static class L
     public static string SaverArt => IsSpanish ? "Galería de arte" : "Art gallery";
     public static string SaverArtHint => IsSpanish ? "La TV como un cuadro: obras de dominio público del Met, el Art Institute de Chicago y el Museo de Arte de Cleveland, enmarcadas y sin reloj. Cambia cada 5 minutos." : "The TV as a framed picture: public-domain works from The Met, the Art Institute of Chicago and the Cleveland Museum of Art, framed, with no clock. A new one every 5 minutes.";
     public static string SaverFrame => IsSpanish ? "Marco" : "Frame";
+    public static string NightDimTitle => IsSpanish ? "Atenuar de noche" : "Dim at night";
+    public static string NightDimHint => IsSpanish ? "Oscurece el inicio, los menús, la guía y el salvapantallas en ese horario. La TV en directo a pantalla completa y las apps no cambian." : "Darkens Home, the menus, the guide and the screen saver during those hours. Live TV in full screen and apps do not change.";
+    public static string NightDimSchedule(string s) => s == "22-7" ? "22:00 – 7:00" : s == "20-6" ? "20:00 – 6:00" : s == "always" ? (IsSpanish ? "Siempre" : "Always") : Off;
+    public static string NightDimLevelTitle => IsSpanish ? "Nivel de atenuación" : "Dimming level";
+    public static string NightDimLevelHint => IsSpanish ? "Cuánto se oscurece la pantalla cuando Atenuar de noche está activo." : "How much darker the screen gets while Dim at night is on.";
+    public static string NightDimLevel(string l) => l == "low" ? (IsSpanish ? "Bajo" : "Low") : l == "high" ? (IsSpanish ? "Alto" : "High") : (IsSpanish ? "Medio" : "Medium");
+    public static string SaverPlaque => IsSpanish ? "Placa del museo" : "Museum label";
+    public static string SaverPlaqueHint => IsSpanish ? "Una placa bajo el cuadro con el título, el autor, la fecha y el museo. Solo con el marco «Pared de galería»." : "A label under the work with its title, artist, date and museum. Only with the “Gallery wall” frame.";
+    public static string SaverArtEvery => IsSpanish ? "Cambiar cada" : "Change every";
+    public static string SaverArtEveryHint => IsSpanish ? "Cuánto tiempo se queda cada obra antes de pasar a la siguiente." : "How long each work stays before the next one.";
     public static string SaverFrameHint => IsSpanish ? "Cómo se presenta cada obra: en un marco sobre una pared de galería, con paspartú claro u oscuro, o sin marco a toda pantalla (recortada)." : "How each work is shown: in a frame on a gallery wall, with a light or dark mat, or with no frame filling the screen (cropped).";
     public static string FrameName(string f) => f == "mat" ? (IsSpanish ? "Paspartú claro" : "Light mat") : f == "darkmat" ? (IsSpanish ? "Paspartú oscuro" : "Dark mat") : f == "none" ? (IsSpanish ? "Sin marco" : "No frame") : (IsSpanish ? "Pared de galería" : "Gallery wall");
     public static string SaverWallpaperShort => IsSpanish ? "Fondo" : "Wallpaper";

@@ -26,6 +26,7 @@
     <Compile Include="TayroSmartTV.GuideGrid.cs"/>
     <Compile Include="TayroSmartTV.Running.cs"/>
     <Compile Include="TayroSmartTV.Looks.cs"/>
+    <Compile Include="TayroSmartTV.NightDim.cs"/>
     <Compile Include="TayroSmartTV.cs"/>
     <Compile Include="TayroSmartTV.Telemetry.cs"/>
     <Compile Include="TayroSmartTV.Power.cs"/>
